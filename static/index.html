@@ -13,6 +13,12 @@
     <p id="identityBadge" class="badge" aria-live="polite">Establishing secure demo session…</p>
   </header>
   <main id="mainContent" class="workspace" role="main">
+    <section class="query-card" aria-label="Switch signed demo identity">
+      <label for="signedToken">Switch demo identity with a signed token</label>
+      <input id="signedToken" type="password" autocomplete="off" spellcheck="false" aria-describedby="tokenHelp" placeholder="Paste an Engineering or Finance bearer token" />
+      <p id="tokenHelp">Mint local tokens with <code>python scripts/mint_demo_tokens.py</code>. The server verifies the signature and displays the department from signed claims.</p>
+      <button id="applyTokenBtn" type="button">Verify and switch</button>
+    </section>
     <section class="demo-prompts" aria-label="Sample questions">
       <span>Try a question:</span>
       <button type="button" class="chip" data-prompt="How are engineering handbook changes reviewed?">Engineering reviews</button>

@@ -13,8 +13,15 @@ async function establishSession() {
   const response = await fetch("/api/demo/session", { method: "POST" });
   if (!response.ok) throw new Error("Could not establish the demo session.");
   const session = await response.json();
-  token = session.access_token;
-  identityBadge.textContent = `Signed demo identity · ${session.department} · ${session.role}`;
+  await verifyAndSetToken(session.access_token);
+}
+
+async function verifyAndSetToken(candidate) {
+  const response = await fetch("/api/session", { headers: { Authorization: `Bearer ${candidate}` } });
+  if (!response.ok) throw new Error("That signed token is invalid or expired.");
+  const identity = await response.json();
+  token = candidate;
+  identityBadge.textContent = `Signed demo identity · ${identity.department} · ${identity.role}`;
 }
 
 function updateSecurity(result) {
@@ -99,6 +106,16 @@ speakBtn.addEventListener("click", () => {
   window.speechSynthesis.speak(new SpeechSynthesisUtterance(spokenSummary));
 });
 document.getElementById("ttsStopBtn").addEventListener("click", () => window.speechSynthesis?.cancel());
+document.getElementById("applyTokenBtn").addEventListener("click", async () => {
+  const field = document.getElementById("signedToken");
+  try {
+    await verifyAndSetToken(field.value.trim());
+    field.value = "";
+    status.textContent = "Verified signed identity is active.";
+  } catch (error) {
+    status.textContent = error.message;
+  }
+});
 establishSession().catch((error) => {
   identityBadge.textContent = "Secure demo session unavailable";
   status.textContent = error.message;

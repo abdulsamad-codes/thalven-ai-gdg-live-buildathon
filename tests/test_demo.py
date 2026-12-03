@@ -95,3 +95,15 @@ def test_demo_session_identity_is_server_configured_not_request_supplied() -> No
     assert identity.department == "Engineering"
     assert identity.role == "employee"
 
+
+def test_session_verification_accepts_only_signed_bearer_claims() -> None:
+    client = TestClient(create_demo_app(_settings(), lambda *_: FakeRunner()))
+    finance = create_access_token(
+        tenant_id="tenant-a", user_id="finance-user", role="employee", department="Finance",
+        secret="a" * 40,
+    )
+    assert client.get("/api/session", headers={"Authorization": f"Bearer {finance}"}).json() == {
+        "department": "Finance", "role": "employee", "tenant_id": "tenant-a",
+    }
+    assert client.get("/api/session", headers={"Authorization": "Bearer forged"}).status_code == 401
+

@@ -66,6 +66,17 @@ def create_demo_app(
         return {"access_token": token, "token_type": "bearer", "department": cfg.demo_department,
                 "role": cfg.demo_role}
 
+    @app.get("/api/session")
+    async def verify_session(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        scheme, _, token = (authorization or "").partition(" ")
+        if scheme.casefold() != "bearer" or not token:
+            raise HTTPException(status_code=401, detail="A signed bearer session is required")
+        try:
+            identity = decode_access_token(token, cfg.jwt_secret_key.get_secret_value())
+        except TokenError as exc:
+            raise HTTPException(status_code=401, detail="Invalid or expired session") from exc
+        return {"department": identity.department, "role": identity.role, "tenant_id": identity.tenant_id}
+
     async def answer(message: str, authorization: str | None, channel: str) -> dict[str, Any]:
         scheme, _, token = (authorization or "").partition(" ")
         if scheme.casefold() != "bearer" or not token:

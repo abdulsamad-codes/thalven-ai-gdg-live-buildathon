@@ -63,6 +63,18 @@ operated by keyboard, the page labels its controls, announces request status, an
 the signed department and verified source links. The direct Gemini Live WebSocket client
 remains a separate low-latency building block; it is not enabled in this regulated demo.
 
+For a judge demo that switches between departments without restarting, mint short-lived
+fixed-scope tokens (the signing key is never printed):
+
+```bash
+python scripts/mint_demo_tokens.py --expires-in 3600
+```
+
+Paste one token into **Switch demo identity with a signed token** in the UI. The server
+validates it before changing the active in-memory bearer token and derives the displayed
+department from its signed claims; the UI never sends a raw department or role as identity.
+Token minting is disabled when `APP_ENV=production`.
+
 ### Ingest GitLab Handbook
 
 The CLI defaults to 50 Markdown files per supported department plus a representative PDF.

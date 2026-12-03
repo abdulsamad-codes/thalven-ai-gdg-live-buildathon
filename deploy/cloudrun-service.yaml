@@ -1,0 +1,44 @@
+# Cloud Run Service Manifest for Thalven AI (Phase 5 Hardening)
+# Uses narrow Agent Identity IAM and Secret Manager references (no plaintext secrets).
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: thalven-ai-gateway
+  annotations:
+    run.googleapis.com/ingress: internal-and-cloud-load-balancing
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "1"
+        autoscaling.knative.dev/maxScale: "20"
+    spec:
+      serviceAccountName: thalven-agent-identity@PROJECT_ID.iam.gserviceaccount.com
+      containers:
+        - image: REGION-docker.pkg.dev/PROJECT_ID/thalven/thalven-ai:latest
+          ports:
+            - containerPort: 8080
+          env:
+            - name: GOOGLE_CLOUD_PROJECT
+              value: PROJECT_ID
+            - name: GOOGLE_CLOUD_LOCATION
+              value: us-central1
+            - name: MODEL_ARMOR_TEMPLATE_ID
+              valueFrom:
+                secretKeyRef:
+                  name: thalven-model-armor-template
+                  key: latest
+            - name: POSTGRES_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: thalven-pg-readonly-dsn
+                  key: latest
+            - name: MCP_BEARER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: thalven-mcp-bearer-token
+                  key: latest
+          resources:
+            limits:
+              cpu: "2"
+              memory: 2Gi

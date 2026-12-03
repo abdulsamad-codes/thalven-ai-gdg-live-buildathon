@@ -1,0 +1,29 @@
+# Local development stack: PostgreSQL 16 + pgvector + Thalven AI Gateway
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: thalven_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-localdevpassword}
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d thalven_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  thalven-app:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      GOOGLE_CLOUD_PROJECT: ${GOOGLE_CLOUD_PROJECT:-local-project}
+      GOOGLE_CLOUD_LOCATION: ${GOOGLE_CLOUD_LOCATION:-us-central1}
+      POSTGRES_DSN: ${POSTGRES_DSN:-postgresql://thalven_readonly:changeme@postgres:5432/thalven_db}
+    ports:
+      - "8080:8080"

@@ -1,0 +1,95 @@
+# Thalven AI MCP Toolbox Configuration (Layer 1: Least-Privilege Tool Boundary)
+# All database operations are fixed-statement, parameterized SELECT queries over thalven_readonly.
+# Dynamic SQL (execute_sql) and write/delete operations are strictly prohibited.
+
+sources:
+  thalven-pg:
+    kind: postgres
+    host: ${POSTGRES_HOST:127.0.0.1}
+    port: ${POSTGRES_PORT:5432}
+    database: ${POSTGRES_DB:thalven_db}
+    user: ${POSTGRES_USER:thalven_readonly}
+    password: ${POSTGRES_PASSWORD}
+
+tools:
+  search_documents_mrl:
+    kind: postgres-sql
+    source: thalven-pg
+    description: >
+      Two-stage Matryoshka (768-d recall -> 3072-d re-rank) + tsvector hybrid RAG search
+      enforced under PostgreSQL RLS.
+    parameters:
+      - name: query_text
+        type: string
+        description: Raw user search query for lexical tsvector matching.
+      - name: query_vec_768
+        type: string
+        description: L2-normalized 768-d embedding vector literal.
+      - name: query_vec_3072
+        type: string
+        description: Full 3072-d embedding vector literal.
+      - name: match_limit
+        type: integer
+        description: Maximum results to return (capped at 20).
+    statement: |
+      WITH stage1_vector AS (
+          SELECT id,
+                 ROW_NUMBER() OVER (ORDER BY embedding_768 <=> $2::vector) AS vec_rank
+          FROM enterprise_documents
+          ORDER BY embedding_768 <=> $2::vector
+          LIMIT 40
+      ),
+      lexical AS (
+          SELECT id,
+                 ROW_NUMBER() OVER (ORDER BY ts_rank_cd(content_tsv, plainto_tsquery('english', $1)) DESC) AS lex_rank
+          FROM enterprise_documents
+          WHERE content_tsv @@ plainto_tsquery('english', $1)
+          LIMIT 40
+      ),
+      candidates AS (
+          SELECT COALESCE(v.id, l.id) AS id,
+                 COALESCE(1.0 / (60 + v.vec_rank), 0.0) + COALESCE(1.0 / (60 + l.lex_rank), 0.0) AS rrf_score
+          FROM stage1_vector v
+          FULL OUTER JOIN lexical l ON v.id = l.id
+      )
+      SELECT d.id, d.title, d.source_uri, d.chunk_index, d.content,
+             (1.0 - (d.embedding_3072 <=> $3::vector)) AS cosine_3072,
+             c.rrf_score
+      FROM candidates c
+      JOIN enterprise_documents d ON d.id = c.id
+      ORDER BY cosine_3072 DESC, c.rrf_score DESC
+      LIMIT LEAST(GREATEST($4, 1), 20);
+
+  get_customer_record:
+    kind: postgres-sql
+    source: thalven-pg
+    description: Parameterized read-only customer record lookup scoped by RLS.
+    parameters:
+      - name: customer_id
+        type: string
+        description: Customer identifier.
+    statement: |
+      SELECT id, tenant_id, customer_id, summary, created_at
+      FROM customer_records
+      WHERE customer_id = $1
+      LIMIT 20;
+
+  get_document_by_id:
+    kind: postgres-sql
+    source: thalven-pg
+    description: Fetch a single enterprise document chunk by ID under RLS.
+    parameters:
+      - name: doc_id
+        type: integer
+        description: Document chunk ID.
+    statement: |
+      SELECT id, title, source_uri, chunk_index, content, metadata
+      FROM enterprise_documents
+      WHERE id = $1
+      LIMIT 1;
+
+toolsets:
+  thalven_readonly_tools:
+    - search_documents_mrl
+    - get_customer_record
+    - get_document_by_id

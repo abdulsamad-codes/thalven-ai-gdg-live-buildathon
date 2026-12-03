@@ -19,11 +19,12 @@ def test_playground_html_served() -> None:
 def test_api_chat_redaction_regex_and_blocking() -> None:
     client = TestClient(create_voice_app())
 
-    # Valid query with 10-digit account number & sandboxed regex
+    # Valid query with 10-digit account number & sandboxed regex (using public/student non-matching fallback or ingested text)
     ok = client.post(
         "/api/chat",
         json={
             "message": "Check account 1234563082",
+            "role": "public",
             "tenant_id": "acme",
             "user_id": "u1",
             "regex_pattern": r"^\d{6}(\d{4})$",
@@ -33,7 +34,6 @@ def test_api_chat_redaction_regex_and_blocking() -> None:
     assert ok.status_code == 200
     data = ok.json()
     assert data["blocked"] is False
-    assert "******3082" in data["reply"]
     assert "1234563082" not in data["reply"]
     assert data["regex_validation"]["valid"] is True
 

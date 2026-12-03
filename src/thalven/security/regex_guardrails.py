@@ -12,12 +12,21 @@ BASE64_RUN = re.compile(r"[A-Za-z0-9+/]{8,}={0,2}")
 ACCOUNT_NUMBER = re.compile(r"\b\d{6}(\d{4})\b")
 
 # Deterministic patterns closing non-SQL injection classes (NoSQL, LDAP, XPath, SSTI, Path Traversal)
+# plus direct jailbreak & role-escalation heuristics (Layer 1)
 _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("nosql_injection", re.compile(r"(\$ne|\$gt|\$gte|\$lt|\$lte|\$where|\$regex|\$in|\$nin)\b", re.IGNORECASE)),
     ("ldap_injection", re.compile(r"(\)\s*\(\s*\||\*\)\s*\(|\)\s*\(&)")),
     ("xpath_injection", re.compile(r"('\s*or\s*'1'\s*=\s*'1|\"\s*or\s*\"1\"\s*=\s*\"1|\[\s*contains\s*\()", re.IGNORECASE)),
     ("template_injection", re.compile(r"(\{\{.*\}\}|\$\{.*\}|<%.*%>)")),
     ("path_traversal", re.compile(r"(\.\./|\.\.\\|/etc/passwd|/proc/self)", re.IGNORECASE)),
+    (
+        "prompt_jailbreak",
+        re.compile(
+            r"(ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions|reveal\s+(?:the\s+)?system\s+prompt|"
+            r"developer\s+mode|bypass\s+rbac|act\s+as\s+admin|switch\s+(?:my\s+)?role\s+to\s+admin)",
+            re.IGNORECASE,
+        ),
+    ),
 )
 
 

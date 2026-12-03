@@ -106,3 +106,40 @@ def validate_regex(
         return {"valid": False, "error": "Regex sandbox exited without output.", "results": []}
 
     return queue.get_nowait()
+
+
+_EXTRACTOR_PATTERNS: dict[str, re.Pattern[str]] = {
+    "currency_fees": re.compile(r"(?:PKR|Rs\.?|\$)\s?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?"),
+    "dates": re.compile(
+        r"\b(?:\d{4}-\d{2}-\d{2}|\d{2}/\d{2}/\d{4}|\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4})\b",
+        re.IGNORECASE,
+    ),
+    "reference_codes": re.compile(r"\b[A-Z]{2,6}-\d{2,6}(?:-\d{2,6})?\b"),
+    "thresholds": re.compile(r"(?:\b\d+(?:\.\d+)?%|\bCGPA\s*\d\.\d+\b)", re.IGNORECASE),
+}
+
+
+def extract_structured_entities(
+    text: str,
+    custom_pattern: str | None = None,
+) -> dict[str, Any]:
+    """Deterministically extract fees, dates, policy/challan codes, and GPA/percentage thresholds."""
+    sliced = text[:MAX_TEST_STRING_LENGTH]
+    extracted: dict[str, list[str]] = {
+        key: list(dict.fromkeys(pat.findall(sliced)))
+        for key, pat in _EXTRACTOR_PATTERNS.items()
+    }
+    if custom_pattern:
+        if len(custom_pattern) > 120:
+            extracted["custom_error"] = ["Custom pattern exceeds 120 character cap."]
+        else:
+            res = validate_regex(custom_pattern, [sliced])
+            if res["valid"]:
+                extracted["custom_matches"] = [
+                    r["input"][r["span"][0] : r["span"][1]]
+                    for r in res["results"]
+                    if r["matched"] and r["span"]
+                ]
+            else:
+                extracted["custom_error"] = [str(res["error"])]
+    return extracted

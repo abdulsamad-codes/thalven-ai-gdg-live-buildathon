@@ -17,7 +17,9 @@ def tenant_transaction(conn: Any, identity: Identity, *, readonly: bool = False)
         with conn.cursor() as cur:
             if readonly:
                 cur.execute("SET TRANSACTION READ ONLY")
-            cur.execute("SET LOCAL ROLE thalvin_app")
+            cur.execute(sql.SQL("SET LOCAL ROLE {}").format(
+                sql.Identifier("thalvin_readonly" if readonly else "thalvin_app")
+            ))
             cur.execute("SELECT set_config('app.current_tenant_id', %s, true)", (identity.tenant_id,))
             cur.execute("SELECT set_config('app.current_role', %s, true)", (identity.role,))
             cur.execute("SELECT set_config('app.current_user_id', %s, true)", (identity.user_id,))

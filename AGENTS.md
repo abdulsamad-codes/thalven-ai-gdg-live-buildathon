@@ -4,7 +4,7 @@
 - Thalven AI is a Python 3.10+ enterprise Agentic RAG assistant using FastAPI, Pydantic v2, the official `google-genai` SDK (`from google import genai`), Google ADK, MCP Toolbox, PostgreSQL, and pgvector.
 - The primary corpus for this workspace is the local GitLab Handbook checkout at `sample_docs/handbook-source`. Preserve each source file path and canonical Handbook URL in every indexed document and citation.
 - Handbook department labels are `Engineering`, `Finance`, `Legal`, `People`, and `Security`. Classify from trusted source paths/metadata, never from prompt text. Unknown sources remain `Unclassified` and are not visible to named departments.
-- Follow the blueprint's SDLC phases and gates. For the current task, perform Phase 1 risk checks and Phase 3 Iteration 1 only. Do not start later iterations without explicit direction.
+- Follow the blueprint's SDLC phases and gates. The current task closes Iteration 1 verification and completes Phase 3 Iteration 2; also include the user-requested hybrid retrieval slice. Do not start Iterations 3 or 4.
 - The Handbook ingestion CLI defaults to a stratified sample capped at 50 Markdown files per department plus representative PDFs. Full-corpus ingestion requires an explicit `--full` flag.
 
 ## Code and API boundaries
@@ -14,6 +14,7 @@
 - Apply tenant and department authorization in PostgreSQL queries and RLS before candidate ranking, context assembly, or model calls.
 - Enable and force PostgreSQL RLS on tenant/department data. Use a non-superuser runtime role with `NOBYPASSRLS`; set tenant and department with `SET LOCAL` within an explicit transaction for every database operation.
 - Expose only fixed, parameterized read-only MCP statements with result caps and an explicit ADK tool allowlist. Never expose arbitrary SQL, shell, filesystem, write, or unrestricted network tools.
+- The identity-aware MCP broker derives tenant, user, role, and department only from a signed bearer session and sets those claims transaction-locally; never add identity fields to model-visible tool arguments.
 - Keep exact source URLs, repository-relative paths, department labels, headings, and page numbers on chunks. Cite only authorized chunks from the current turn and abstain when evidence is insufficient.
 
 ## Retrieval and models

@@ -39,8 +39,12 @@ class GeminiEmbeddingProvider:
     """Official google-genai embedding client configured with an explicit MRL dimension."""
 
     def __init__(self, api_key: str, model: str = "gemini-embedding-2", dimension: int = 768) -> None:
+        from thalven.config import validate_model_id
+
         if not api_key:
             raise ValueError("A Gemini API key is required for live embeddings.")
+        if validate_model_id(model) != "gemini-embedding-2":
+            raise ValueError("Handbook embeddings require the active gemini-embedding-2 model.")
         if not 128 <= dimension <= 3072:
             raise ValueError("Embedding dimension must be between 128 and 3072.")
         from google import genai
@@ -50,12 +54,19 @@ class GeminiEmbeddingProvider:
         self.dimension = dimension
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        from thalven.rag.ingestion import MAX_EMBEDDING_TOKENS, estimate_tokens, l2_normalize
+
         vectors: list[list[float]] = []
         for text in texts:
+            if estimate_tokens(text) >= MAX_EMBEDDING_TOKENS:
+                raise ValueError("Embedding input must be below the model's 8,192-token limit.")
             response = self.client.models.embed_content(
                 model=self.model,
                 contents=f"Retrieve enterprise knowledge: {text}",
                 config={"output_dimensionality": self.dimension},
             )
-            vectors.append([float(value) for value in response.embeddings[0].values])
+            values = [float(value) for value in response.embeddings[0].values]
+            if len(values) != self.dimension:
+                raise ValueError(f"Gemini returned {len(values)} dimensions; expected {self.dimension}.")
+            vectors.append(l2_normalize(values))
         return vectors

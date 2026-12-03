@@ -5,11 +5,14 @@ from __future__ import annotations
 from typing import Any
 
 from thalven.config import ThalvenConfig, validate_generate_config_kwargs
+from thalven.auth.tokens import Identity, decode_access_token
 from thalven.security.plugins import (
     ArmorClientProtocol,
     CallerScopePlugin,
     ModelArmorScreenPlugin,
     PolicyCheckPlugin,
+    GroundedOutputPlugin,
+    GoogleModelArmorAdapter,
 )
 from thalven.tools.regex_sandbox import validate_regex
 
@@ -23,12 +26,16 @@ HANDBOOK_MCP_TOOLS = ["search_handbook"]
 
 def build_thalven_plugins(
     armor_client: ArmorClientProtocol | None = None,
+    *,
+    verified_identity: Identity | None = None,
+    require_grounded_output: bool = False,
 ) -> list[Any]:
     """Return the three-layer ADK BasePlugin stack in strict execution order."""
     return [
         PolicyCheckPlugin(),
-        CallerScopePlugin(),
+        CallerScopePlugin(verified_identity=verified_identity),
         ModelArmorScreenPlugin(armor_client=armor_client),
+        *([GroundedOutputPlugin()] if require_grounded_output else []),
     ]
 
 
@@ -58,6 +65,7 @@ def build_thalven_runner(
 ) -> Any:
     """Construct the Thalven AI ADK Runner with tiered Gemini models and 3-layer plugins."""
     from google.adk.agents import LlmAgent
+    from google.adk.apps import App
     from google.adk.runners import Runner
     from google.adk.sessions import InMemorySessionService
     from google.adk.tools import FunctionTool
@@ -97,23 +105,34 @@ def build_thalven_runner(
         generate_content_config=gen_config,
     )
 
-    return Runner(
-        agent=root_agent,
-        app_name="thalven_ai",
-        session_service=InMemorySessionService(),
+    app = App(
+        name="thalven_ai", root_agent=root_agent,
         plugins=build_thalven_plugins(armor_client=armor_client),
+    )
+    return Runner(
+        app=app,
+        session_service=InMemorySessionService(),
     )
 
 
-def build_handbook_runner(config: ThalvenConfig | None = None) -> Any:
-    """Create the Iteration 1 ADK Runner restricted to the read-only handbook search tool."""
+def build_handbook_runner(
+    caller_token: str,
+    token_secret: str,
+    config: ThalvenConfig | None = None,
+    armor_client: ArmorClientProtocol | None = None,
+) -> Any:
+    """Build a per-caller ADK runner; verified identity is forwarded only as MCP HTTP auth."""
     from google.adk.agents import LlmAgent
+    from google.adk.apps import App
     from google.adk.runners import Runner
     from google.adk.sessions import InMemorySessionService
     from google.genai import types
 
     cfg = config or ThalvenConfig()
-    headers = {"Authorization": f"Bearer {cfg.mcp_bearer_token}"} if cfg.mcp_bearer_token else {}
+    if not caller_token or len(token_secret) < 32:
+        raise ValueError("A signed caller token and valid identity verification secret are required.")
+    identity = decode_access_token(caller_token, token_secret)
+    headers = {"Authorization": f"Bearer {caller_token}"}
     from google.adk.tools.mcp_tool import McpToolset, StreamableHTTPConnectionParams
 
     handbook_toolset = McpToolset(
@@ -133,4 +152,13 @@ def build_handbook_runner(config: ThalvenConfig | None = None) -> Any:
         tools=[handbook_toolset],
         generate_content_config=types.GenerateContentConfig(max_output_tokens=cfg.max_output_tokens),
     )
-    return Runner(agent=agent, app_name="thalven_handbook", session_service=InMemorySessionService())
+    effective_armor = armor_client
+    if effective_armor is None and cfg.model_armor_template:
+        effective_armor = GoogleModelArmorAdapter(cfg.model_armor_template)
+    app = App(
+        name="thalven_handbook", root_agent=agent,
+        plugins=build_thalven_plugins(
+            armor_client=effective_armor, verified_identity=identity, require_grounded_output=True,
+        ),
+    )
+    return Runner(app=app, session_service=InMemorySessionService())

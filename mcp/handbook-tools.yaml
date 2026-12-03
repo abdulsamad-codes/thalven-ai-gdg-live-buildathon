@@ -1,5 +1,7 @@
-# Read-only GitLab Handbook retrieval. Department and tenant are derived only from
-# transaction-local identity context; neither is accepted as a tool argument.
+# Direct Toolbox catalog retained for local schema inspection only. Do not expose it
+# directly: the ADK client must use the signed-identity broker at :5000/mcp, which
+# sets transaction-local claims before issuing the fixed read-only query. This file
+# alone cannot authenticate caller identity or bind GUCs.
 sources:
   handbook-postgres:
     kind: postgres

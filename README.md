@@ -66,3 +66,20 @@ broker that sets those same transaction-local claims; do not accept department a
 The Handbook answer helper returns extractive passages and source URL/path, department, heading,
 page, and chunk ID citations, and abstains when lexical evidence is insufficient. Run the
 verification suite with `pytest -v`.
+
+## Phase 3 Iteration 2
+
+The identity-aware MCP endpoint is started with `python -m thalven.mcp.identity_broker` after
+setting `DATABASE_URL` to PostgreSQL and `JWT_SECRET_KEY` to the server-side signing secret.
+It accepts only a signed bearer token on the MCP HTTP request and exposes only `query_text` to
+the model. The broker verifies the claims, creates transaction-local tenant/role/user/department
+settings, switches to the `thalvin_readonly` database role, then runs the fixed dense-plus-FTS
+query. Caller identity is never accepted in MCP tool arguments. `build_handbook_runner` requires
+the authenticated caller token and verification secret, and registers PolicyCheck, CallerScope,
+Model Armor, and grounded output validation in order.
+
+Set `THALVEN_TEST_POSTGRES_DSN` to a disposable PostgreSQL database reachable by an admin role
+to run `tests/test_postgres_rls.py`. The test creates and drops an isolated schema, applies the
+complete migration, makes the runtime role table owner, and verifies `FORCE ROW LEVEL SECURITY`
+plus hybrid retrieval across Engineering, Finance, and Legal rows. It skips only when the server
+cannot be reached; authentication, privilege, extension, or migration failures fail the test.

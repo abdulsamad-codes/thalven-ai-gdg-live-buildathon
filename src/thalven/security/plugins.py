@@ -9,6 +9,7 @@ Execution order on Runner(plugins=[...]):
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Protocol
 
 from thalven.security.regex_guardrails import (
@@ -17,6 +18,8 @@ from thalven.security.regex_guardrails import (
     redact_sensitive_patterns,
     with_decoded_base64,
 )
+from thalven.auth.tokens import Identity
+from thalven.security.output_guard import verify_citations
 
 try:
     from google.adk.plugins import BasePlugin
@@ -31,6 +34,7 @@ SENSITIVE_READ_TOOLS = frozenset({
     "get_customer_record",
     "search_documents_mrl",
     "get_document_by_id",
+    "search_handbook",
 })
 
 EXTERNAL_EGRESS_TOOLS = frozenset({
@@ -139,9 +143,11 @@ class PolicyCheckPlugin(BasePlugin):
 class CallerScopePlugin(BasePlugin):
     """Enforces verified caller identity, RBAC, row caps, and injection screening (SEC-01, SEC-02)."""
 
-    def __init__(self, name: str = "thalven_caller_scope", max_rows: int = 20) -> None:
+    def __init__(self, name: str = "thalven_caller_scope", max_rows: int = 20,
+                 verified_identity: Identity | None = None) -> None:
         super().__init__(name=name)
         self._max_rows = max_rows
+        self._verified_identity = verified_identity
 
     async def before_tool_callback(
         self,
@@ -160,7 +166,20 @@ class CallerScopePlugin(BasePlugin):
         tenant_id = state.get("tenant_id")
         role = state.get("user_role", "employee")
 
-        if not user_id or not tenant_id:
+        if tool_name == "search_handbook":
+            identity = self._verified_identity
+            if identity is None or user_id != identity.user_id:
+                return {"blocked": True, "reason": "Handbook search requires a verified signed caller identity."}
+            role = identity.role
+            if ((tenant_id is not None and tenant_id != identity.tenant_id)
+                    or state.get("department", identity.department) != identity.department
+                    or state.get("user_role", identity.role) != identity.role):
+                return {"blocked": True, "reason": "Caller session claims do not match the verified identity."}
+            forbidden_claims = {"tenant_id", "department", "user_id", "role"}.intersection(tool_args)
+            if forbidden_claims:
+                return {"blocked": True, "reason": "Identity claims cannot be supplied as tool arguments."}
+
+        if not user_id or (tool_name != "search_handbook" and not tenant_id):
             return {"blocked": True, "reason": "Missing verified caller identity or tenant_id claim."}
 
         # Block restricted internal datasets regardless of role or model-supplied args
@@ -272,3 +291,57 @@ class ModelArmorScreenPlugin(BasePlugin):
         result: dict[str, Any],
     ) -> dict[str, Any]:
         return redact_recursive(result)
+
+
+class GroundedOutputPlugin(BasePlugin):
+    """Require citations from this turn's authorized retrieval results, else abstain."""
+
+    def __init__(self, name: str = "thalven_grounded_output") -> None:
+        super().__init__(name=name)
+        self._citation_ids = re.compile(r"\[[^|\[\]]+\s*\|\s*p\.\d+\s*\|\s*([^\]\s|]+)\]")
+
+    async def before_run_callback(self, *, invocation_context: Any) -> Any:
+        state = getattr(getattr(invocation_context, "session", None), "state", {})
+        state["thalven_authorized_chunk_ids"] = []
+        return None
+
+    async def after_tool_callback(
+        self, *, tool: Any, tool_args: dict[str, Any], tool_context: Any, result: Any,
+    ) -> Any:
+        if getattr(tool, "name", str(tool)) != "search_handbook":
+            return result
+        identifiers: set[str] = set()
+
+        def collect(value: Any) -> None:
+            if isinstance(value, dict):
+                chunk_id = value.get("chunk_id")
+                if isinstance(chunk_id, str):
+                    identifiers.add(chunk_id)
+                for nested in value.values():
+                    collect(nested)
+            elif isinstance(value, (list, tuple)):
+                for nested in value:
+                    collect(nested)
+
+        collect(result)
+        state = getattr(tool_context, "state", {})
+        state["thalven_authorized_chunk_ids"] = sorted(identifiers)
+        return result
+
+    async def after_model_callback(self, *, callback_context: Any, llm_response: Any) -> Any:
+        state = getattr(callback_context, "state", {})
+        authorized = set(state.get("thalven_authorized_chunk_ids", []))
+        content = getattr(llm_response, "content", None)
+        if content is None:
+            return llm_response
+        for part in getattr(content, "parts", None) or []:
+            text = getattr(part, "text", None)
+            if not text:
+                continue
+            verified, _ = verify_citations(text, authorized)
+            valid_citations = {match.group(1) for match in self._citation_ids.finditer(verified)} & authorized
+            if not valid_citations:
+                part.text = "I don't have enough information in the authorized handbook sources to answer that."
+            else:
+                part.text = verified
+        return llm_response

@@ -6,7 +6,7 @@ import csv
 import io
 import json
 
-import fitz
+import pymupdf
 from docx import Document
 
 from thalven.auth.tokens import Identity
@@ -19,7 +19,7 @@ from thalven.tools.document_regex import regex_extract_authorized_docs
 
 
 def test_pdf_markdown_docx_csv_and_json_parsers() -> None:
-    pdf = fitz.open()
+    pdf = pymupdf.open()
     page = pdf.new_page()
     page.insert_text((72, 72), "Invoice INV-2026-5081 total PKR 9000")
     pdf_bytes = pdf.tobytes()

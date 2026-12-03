@@ -38,16 +38,17 @@ class SQLiteRepository:
                 );
                 CREATE TABLE IF NOT EXISTS documents (
                     id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id),
-                    title TEXT NOT NULL, source_type TEXT NOT NULL, classification TEXT NOT NULL,
+                    title TEXT NOT NULL, source_type TEXT NOT NULL, department TEXT NOT NULL DEFAULT 'Unclassified', classification TEXT NOT NULL,
                     allowed_roles_json TEXT NOT NULL, content_hash TEXT NOT NULL DEFAULT '',
                     metadata_json TEXT NOT NULL DEFAULT '{}', created_by TEXT NOT NULL, created_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_documents_tenant ON documents(tenant_id);
+                DROP INDEX IF EXISTS idx_documents_tenant_hash;
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_tenant_hash
-                    ON documents(tenant_id, content_hash) WHERE content_hash <> '';
+                    ON documents(tenant_id, department, content_hash) WHERE content_hash <> '';
                 CREATE TABLE IF NOT EXISTS document_chunks (
                     id TEXT PRIMARY KEY, document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-                    tenant_id TEXT NOT NULL, chunk_index INTEGER NOT NULL, section_heading TEXT NOT NULL DEFAULT '',
+                    tenant_id TEXT NOT NULL, department TEXT NOT NULL DEFAULT 'Unclassified', chunk_index INTEGER NOT NULL, section_heading TEXT NOT NULL DEFAULT '',
                     page_number INTEGER NOT NULL, content TEXT NOT NULL, classification TEXT NOT NULL,
                     allowed_roles_json TEXT NOT NULL, embedding_json TEXT NOT NULL DEFAULT '[]',
                     search_tsv TEXT NOT NULL DEFAULT '', metadata_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL,
@@ -93,19 +94,19 @@ class SQLiteRepository:
                 (document.tenant_id, document.tenant_id, document.created_at.isoformat()),
             )
             self._conn.execute(
-                """INSERT INTO documents(id,tenant_id,title,source_type,classification,allowed_roles_json,
-                   content_hash,metadata_json,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                (document.id, document.tenant_id, document.title, document.source_type, document.classification,
+                """INSERT INTO documents(id,tenant_id,title,source_type,department,classification,allowed_roles_json,
+                   content_hash,metadata_json,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                (document.id, document.tenant_id, document.title, document.source_type, document.department, document.classification,
                  json.dumps(document.allowed_roles), document.content_hash, json.dumps(document.metadata),
                  document.created_by, document.created_at.isoformat()),
             )
             for chunk in chunks:
                 roles = chunk.allowed_roles or document.allowed_roles
                 self._conn.execute(
-                    """INSERT INTO document_chunks(id,document_id,tenant_id,chunk_index,section_heading,page_number,
+                    """INSERT INTO document_chunks(id,document_id,tenant_id,department,chunk_index,section_heading,page_number,
                        content,classification,allowed_roles_json,embedding_json,search_tsv,metadata_json,created_at)
-                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (chunk.id, chunk.document_id, chunk.tenant_id, chunk.chunk_index, chunk.section_heading,
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (chunk.id, chunk.document_id, chunk.tenant_id, chunk.department, chunk.chunk_index, chunk.section_heading,
                      chunk.page_number, chunk.content, chunk.classification or document.classification,
                      json.dumps(roles), json.dumps(chunk.embedding), chunk.content,
                      json.dumps(chunk.metadata), chunk.created_at.isoformat()),
@@ -114,10 +115,10 @@ class SQLiteRepository:
     def insert_chunk(self, chunk: ChunkRecord) -> None:
         with self._lock, self._conn:
             self._conn.execute(
-                """INSERT INTO document_chunks(id,document_id,tenant_id,chunk_index,section_heading,page_number,
+                """INSERT INTO document_chunks(id,document_id,tenant_id,department,chunk_index,section_heading,page_number,
                    content,classification,allowed_roles_json,embedding_json,search_tsv,metadata_json,created_at)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (chunk.id, chunk.document_id, chunk.tenant_id, chunk.chunk_index, chunk.section_heading,
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (chunk.id, chunk.document_id, chunk.tenant_id, chunk.department, chunk.chunk_index, chunk.section_heading,
                  chunk.page_number, chunk.content, chunk.classification, json.dumps(chunk.allowed_roles),
                  json.dumps(chunk.embedding), chunk.content, json.dumps(chunk.metadata), chunk.created_at.isoformat()),
             )
@@ -137,18 +138,18 @@ class SQLiteRepository:
             return []
         fts_query = " OR ".join('"' + term.replace('"', '""') + '"' for term in terms)
         class_marks = ",".join("?" for _ in allowed_classes)
-        sql = f"""SELECT c.id,c.document_id,c.tenant_id,c.chunk_index,c.section_heading,c.page_number,c.content,
+        sql = f"""SELECT c.id,c.document_id,c.tenant_id,c.department,c.chunk_index,c.section_heading,c.page_number,c.content,
                          c.classification,c.allowed_roles_json,c.embedding_json,c.metadata_json,d.title,d.source_type,
                          bm25(chunks_fts) AS lexical_rank
                   FROM document_chunks c JOIN documents d ON d.id=c.document_id
                   JOIN chunks_fts ON chunks_fts.chunk_id=c.id
-                  WHERE c.tenant_id=? AND d.tenant_id=?
+                  WHERE c.tenant_id=? AND d.tenant_id=? AND c.department=? AND d.department=?
                     AND EXISTS (SELECT 1 FROM json_each(c.allowed_roles_json) r WHERE r.value=?)
                     AND EXISTS (SELECT 1 FROM json_each(d.allowed_roles_json) r WHERE r.value=?)
                     AND c.classification IN ({class_marks}) AND d.classification IN ({class_marks})
                     AND chunks_fts MATCH ?
                   ORDER BY lexical_rank ASC LIMIT ?"""
-        params: list[Any] = [identity.tenant_id, identity.tenant_id, identity.role, identity.role,
+        params: list[Any] = [identity.tenant_id, identity.tenant_id, identity.department, identity.department, identity.role, identity.role,
                              *allowed_classes, *allowed_classes, fts_query, min(limit, 50)]
         with self._lock:
             rows = self._conn.execute(sql, params).fetchall()
@@ -160,15 +161,15 @@ class SQLiteRepository:
         """Return only authorized tenant chunks; callers may rank this bounded result afterward."""
         allowed_classes = sorted(ROLE_CLASSIFICATIONS[identity.role])
         marks = ",".join("?" for _ in allowed_classes)
-        sql = f"""SELECT c.id,c.document_id,c.tenant_id,c.chunk_index,c.section_heading,c.page_number,c.content,
+        sql = f"""SELECT c.id,c.document_id,c.tenant_id,c.department,c.chunk_index,c.section_heading,c.page_number,c.content,
                          c.classification,c.allowed_roles_json,c.embedding_json,c.metadata_json,d.title,d.source_type
                   FROM document_chunks c JOIN documents d ON d.id=c.document_id
-                  WHERE c.tenant_id=? AND d.tenant_id=?
+                  WHERE c.tenant_id=? AND d.tenant_id=? AND c.department=? AND d.department=?
                     AND EXISTS (SELECT 1 FROM json_each(c.allowed_roles_json) r WHERE r.value=?)
                     AND EXISTS (SELECT 1 FROM json_each(d.allowed_roles_json) r WHERE r.value=?)
                     AND c.classification IN ({marks}) AND d.classification IN ({marks})
                   LIMIT ?"""
-        params: list[Any] = [identity.tenant_id, identity.tenant_id, identity.role, identity.role,
+        params: list[Any] = [identity.tenant_id, identity.tenant_id, identity.department, identity.department, identity.role, identity.role,
                              *allowed_classes, *allowed_classes, min(max(limit, 1), 1000)]
         with self._lock:
             rows = self._conn.execute(sql, params).fetchall()
@@ -176,11 +177,13 @@ class SQLiteRepository:
                  "embedding": json.loads(row["embedding_json"]), "metadata": json.loads(row["metadata_json"])}
                 for row in rows]
 
-    def find_document_by_hash(self, tenant_id: str, content_hash: str) -> dict[str, Any] | None:
+    def find_document_by_hash(self, tenant_id: str, content_hash: str, department: str | None = None) -> dict[str, Any] | None:
+        department_clause = " AND department=?" if department is not None else ""
+        params = (tenant_id, content_hash, department) if department is not None else (tenant_id, content_hash)
         with self._lock:
             row = self._conn.execute(
-                "SELECT id,title,source_type,classification,content_hash,created_at FROM documents WHERE tenant_id=? AND content_hash=?",
-                (tenant_id, content_hash),
+                f"SELECT id,title,source_type,classification,content_hash,created_at FROM documents WHERE tenant_id=? AND content_hash=?{department_clause}",
+                params,
             ).fetchone()
         return dict(row) if row else None
 

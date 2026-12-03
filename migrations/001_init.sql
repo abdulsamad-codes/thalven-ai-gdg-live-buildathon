@@ -16,18 +16,20 @@ CREATE TABLE IF NOT EXISTS documents (
     tenant_id TEXT NOT NULL REFERENCES tenants(id),
     title TEXT NOT NULL,
     source_type TEXT NOT NULL,
+    department TEXT NOT NULL DEFAULT 'Unclassified' CHECK (department IN ('Engineering','Finance','Legal','People','Security','Unclassified')),
     classification TEXT NOT NULL CHECK (classification IN ('public','internal','confidential','restricted')),
     allowed_roles TEXT[] NOT NULL,
     content_hash TEXT NOT NULL,
     metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_by TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (tenant_id, content_hash)
+    UNIQUE (tenant_id, department, content_hash)
 );
 CREATE TABLE IF NOT EXISTS document_chunks (
     id TEXT PRIMARY KEY,
     document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
     tenant_id TEXT NOT NULL REFERENCES tenants(id),
+    department TEXT NOT NULL DEFAULT 'Unclassified' CHECK (department IN ('Engineering','Finance','Legal','People','Security','Unclassified')),
     chunk_index INT NOT NULL CHECK (chunk_index >= 0),
     section_heading TEXT NOT NULL DEFAULT '',
     page_number INT NOT NULL DEFAULT 1 CHECK (page_number >= 1),
@@ -46,6 +48,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     tenant_id TEXT NOT NULL REFERENCES tenants(id),
     user_id TEXT NOT NULL,
     role TEXT NOT NULL,
+    department TEXT NOT NULL DEFAULT 'Unclassified',
     channel TEXT NOT NULL,
     action TEXT NOT NULL,
     guardrail_layer TEXT NOT NULL,
@@ -57,6 +60,8 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 
 CREATE INDEX IF NOT EXISTS idx_documents_tenant ON documents(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_chunks_tenant ON document_chunks(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_documents_department ON documents(tenant_id, department);
+CREATE INDEX IF NOT EXISTS idx_chunks_department ON document_chunks(tenant_id, department);
 CREATE INDEX IF NOT EXISTS idx_chunks_fts ON document_chunks USING GIN(search_tsv);
 CREATE INDEX IF NOT EXISTS idx_chunks_embedding ON document_chunks USING hnsw(embedding vector_cosine_ops);
 CREATE INDEX IF NOT EXISTS idx_audit_tenant_created ON audit_logs(tenant_id, created_at DESC);
@@ -73,11 +78,15 @@ ALTER TABLE audit_logs FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS tenant_self_access ON tenants;
 CREATE POLICY tenant_self_access ON tenants FOR SELECT
     USING (id = current_setting('app.current_tenant_id', true));
+DROP POLICY IF EXISTS tenant_self_insert ON tenants;
+CREATE POLICY tenant_self_insert ON tenants FOR INSERT
+    WITH CHECK (id = current_setting('app.current_tenant_id', true));
 
 DROP POLICY IF EXISTS tenant_document_access ON documents;
 CREATE POLICY tenant_document_access ON documents FOR ALL
     USING (
         tenant_id = current_setting('app.current_tenant_id', true)
+        AND department = current_setting('app.current_department', true)
         AND current_setting('app.current_role', true) = ANY(allowed_roles)
         AND CASE current_setting('app.current_role', true)
             WHEN 'employee' THEN classification IN ('public','internal')
@@ -88,6 +97,7 @@ CREATE POLICY tenant_document_access ON documents FOR ALL
     )
     WITH CHECK (
         tenant_id = current_setting('app.current_tenant_id', true)
+        AND department = current_setting('app.current_department', true)
         AND current_setting('app.current_role', true) = ANY(allowed_roles)
         AND CASE current_setting('app.current_role', true)
             WHEN 'employee' THEN classification IN ('public','internal')
@@ -101,6 +111,7 @@ DROP POLICY IF EXISTS tenant_chunk_access ON document_chunks;
 CREATE POLICY tenant_chunk_access ON document_chunks FOR ALL
     USING (
         tenant_id = current_setting('app.current_tenant_id', true)
+        AND department = current_setting('app.current_department', true)
         AND current_setting('app.current_role', true) = ANY(allowed_roles)
         AND CASE current_setting('app.current_role', true)
             WHEN 'employee' THEN classification IN ('public','internal')
@@ -109,10 +120,12 @@ CREATE POLICY tenant_chunk_access ON document_chunks FOR ALL
             WHEN 'auditor' THEN classification IN ('public','internal')
             ELSE false END
         AND EXISTS (SELECT 1 FROM documents d
-                    WHERE d.id=document_chunks.document_id AND d.tenant_id=document_chunks.tenant_id)
+                    WHERE d.id=document_chunks.document_id AND d.tenant_id=document_chunks.tenant_id
+                      AND d.department=document_chunks.department)
     )
     WITH CHECK (
         tenant_id = current_setting('app.current_tenant_id', true)
+        AND department = current_setting('app.current_department', true)
         AND current_setting('app.current_role', true) = ANY(allowed_roles)
         AND CASE current_setting('app.current_role', true)
             WHEN 'employee' THEN classification IN ('public','internal')
@@ -120,6 +133,9 @@ CREATE POLICY tenant_chunk_access ON document_chunks FOR ALL
             WHEN 'admin' THEN classification IN ('public','internal','confidential','restricted')
             WHEN 'auditor' THEN classification IN ('public','internal')
             ELSE false END
+        AND EXISTS (SELECT 1 FROM documents d
+                    WHERE d.id=document_chunks.document_id AND d.tenant_id=document_chunks.tenant_id
+                      AND d.department=document_chunks.department)
     );
 
 DROP POLICY IF EXISTS tenant_audit_access ON audit_logs;
@@ -128,11 +144,13 @@ DROP POLICY IF EXISTS tenant_audit_insert ON audit_logs;
 CREATE POLICY tenant_audit_read ON audit_logs FOR SELECT
     USING (
         tenant_id = current_setting('app.current_tenant_id', true)
+        AND department = current_setting('app.current_department', true)
         AND current_setting('app.current_role', true) IN ('admin','auditor')
     );
 CREATE POLICY tenant_audit_insert ON audit_logs FOR INSERT
     WITH CHECK (
         tenant_id = current_setting('app.current_tenant_id', true)
+        AND department = current_setting('app.current_department', true)
         AND user_id = current_setting('app.current_user_id', true)
         AND role = current_setting('app.current_role', true)
     );
@@ -141,4 +159,5 @@ GRANT USAGE ON SCHEMA public TO thalvin_app, thalvin_readonly;
 GRANT SELECT, INSERT, UPDATE, DELETE ON tenants, documents, document_chunks, audit_logs TO thalvin_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO thalvin_app;
 GRANT SELECT ON documents, document_chunks TO thalvin_readonly;
+GRANT SELECT ON documents, document_chunks TO thalvin_app;
 GRANT SELECT ON tenants, audit_logs TO thalvin_readonly;

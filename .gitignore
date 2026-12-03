@@ -1,7 +1,5 @@
 # Environment & secrets (strictly untracked)
-.env
-.env.*
-!.env.example
+.env*
 *.pem
 *.key
 *credentials*.json
@@ -31,3 +29,4 @@ venv/
 # Local data / artifacts
 *.sqlite3
 .adk/
+sample_docs/handbook-source/

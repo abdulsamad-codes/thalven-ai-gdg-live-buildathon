@@ -18,6 +18,7 @@ ALLOWED_MCP_TOOLS = [
     "get_customer_record",
     "get_document_by_id",
 ]
+HANDBOOK_MCP_TOOLS = ["search_handbook"]
 
 
 def build_thalven_plugins(
@@ -102,3 +103,34 @@ def build_thalven_runner(
         session_service=InMemorySessionService(),
         plugins=build_thalven_plugins(armor_client=armor_client),
     )
+
+
+def build_handbook_runner(config: ThalvenConfig | None = None) -> Any:
+    """Create the Iteration 1 ADK Runner restricted to the read-only handbook search tool."""
+    from google.adk.agents import LlmAgent
+    from google.adk.runners import Runner
+    from google.adk.sessions import InMemorySessionService
+    from google.genai import types
+
+    cfg = config or ThalvenConfig()
+    headers = {"Authorization": f"Bearer {cfg.mcp_bearer_token}"} if cfg.mcp_bearer_token else {}
+    from google.adk.tools.mcp_tool import McpToolset, StreamableHTTPConnectionParams
+
+    handbook_toolset = McpToolset(
+        connection_params=StreamableHTTPConnectionParams(url=cfg.mcp_toolbox_url, headers=headers,
+                                                         timeout=30.0, sse_read_timeout=300.0),
+        tool_filter=HANDBOOK_MCP_TOOLS,
+    )
+    agent = LlmAgent(
+        name="thalven_handbook_assistant", model=cfg.orchestrator_model,
+        description="Answers questions from department-authorized GitLab Handbook sources.",
+        instruction=(
+            "Use search_handbook for handbook questions. Answer only from returned passages. "
+            "Attach each factual claim to its returned source_url, source_path, heading, page and chunk_id. "
+            "If retrieval yields no relevant evidence, say you do not have enough information and abstain. "
+            "Never infer or override the caller's department."
+        ),
+        tools=[handbook_toolset],
+        generate_content_config=types.GenerateContentConfig(max_output_tokens=cfg.max_output_tokens),
+    )
+    return Runner(agent=agent, app_name="thalven_handbook", session_service=InMemorySessionService())

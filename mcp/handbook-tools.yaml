@@ -1,0 +1,41 @@
+# Read-only GitLab Handbook retrieval. Department and tenant are derived only from
+# transaction-local identity context; neither is accepted as a tool argument.
+sources:
+  handbook-postgres:
+    kind: postgres
+    host: ${POSTGRES_HOST:127.0.0.1}
+    port: ${POSTGRES_PORT:5432}
+    database: ${POSTGRES_DB:thalven_db}
+    user: ${POSTGRES_USER:thalvin_readonly}
+    password: ${POSTGRES_PASSWORD}
+
+tools:
+  search_handbook:
+    kind: postgres-sql
+    source: handbook-postgres
+    description: Search authorized GitLab Handbook chunks. Row-level security applies before ranking.
+    parameters:
+      - name: query_text
+        type: string
+        description: User question for full-text matching.
+      - name: query_embedding
+        type: string
+        description: L2-normalized 768-dimensional vector literal.
+      - name: match_limit
+        type: integer
+        description: Maximum matching chunks, capped at 10.
+    statement: |
+      SELECT c.id AS chunk_id, d.title, c.section_heading, c.page_number, c.content,
+             d.department, d.metadata->>'source_path' AS source_path,
+             d.metadata->>'source_url' AS source_url,
+             (1 - (c.embedding <=> $2::vector)) AS cosine_similarity
+      FROM document_chunks AS c
+      JOIN documents AS d ON d.id = c.document_id AND d.tenant_id = c.tenant_id
+      WHERE d.source_type = 'gitlab_handbook'
+        AND c.search_tsv @@ plainto_tsquery('english', $1)
+      ORDER BY cosine_similarity DESC
+      LIMIT LEAST(GREATEST($3, 1), 10);
+
+toolsets:
+  handbook_readonly:
+    - search_handbook

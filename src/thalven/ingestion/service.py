@@ -38,7 +38,7 @@ def ingest_document_bytes(
         raise PermissionError("Uploader role must be included in the document's allowed roles.")
 
     digest = hashlib.sha256(data).hexdigest()
-    existing = repository.find_document_by_hash(identity.tenant_id, digest)
+    existing = repository.find_document_by_hash(identity.tenant_id, digest, identity.department)
     if existing:
         return {"document_id": existing["id"], "tenant_id": identity.tenant_id,
                 "chunks_indexed": 0, "deduplicated": True}

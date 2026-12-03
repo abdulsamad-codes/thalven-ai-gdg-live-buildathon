@@ -46,3 +46,23 @@ Run local PostgreSQL + `pgvector` + Thalven AI Gateway:
 ```bash
 docker compose up --build
 ```
+# GitLab Handbook Iteration 1
+
+The local source checkout is `sample_docs/handbook-source`. Install the project with
+`pip install -e ".[dev]"`, then run `python scripts/ingest_handbook.py` to index a deterministic
+sample capped at 50 Markdown files per department (Engineering, Finance, Legal, People,
+Security), plus a representative Legal PDF. `python scripts/ingest_handbook.py --full` opts into
+the full supported handbook corpus. Local runs use deterministic offline embeddings and SQLite.
+
+For PostgreSQL, apply `migrations/001_init.sql` as a database administrator, then run the same
+CLI with `--database-url postgresql://...`. The connecting login must be a member of the
+non-superuser `thalvin_app` role for ingestion and application retrieval; use the separate
+`thalvin_readonly` principal for MCP Toolbox. Every application database operation must use
+`tenant_transaction`, which sets the verified tenant, role, user, and department claims locally
+for that transaction. `mcp/handbook-tools.yaml` exposes only the fixed, read-only
+`search_handbook` query. The MCP connection must be established by a trusted identity-aware
+broker that sets those same transaction-local claims; do not accept department as a tool input.
+
+The Handbook answer helper returns extractive passages and source URL/path, department, heading,
+page, and chunk ID citations, and abstains when lexical evidence is insufficient. Run the
+verification suite with `pytest -v`.

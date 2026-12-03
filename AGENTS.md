@@ -1,30 +1,31 @@
-# Thalven AI — Engineering and Security Invariants
+# Thalven AI — Project Rules
 
-## Project and runtime
-- Thalven AI is a multi-tenant enterprise and campus/civic Agentic RAG assistant built with Python 3.10+, FastAPI, Pydantic v2, and the official `google-genai` SDK (`from google import genai`).
-- Use strict typing and Pydantic validation at every untrusted input boundary.
-- Keep `AGENTS.md` and `GEMINI.md` aligned. Existing project model rules in this file are authoritative: do not use deprecated Gemini model IDs or forbidden generation parameters.
+## Product and delivery scope
+- Thalven AI is a Python 3.10+ enterprise Agentic RAG assistant using FastAPI, Pydantic v2, the official `google-genai` SDK (`from google import genai`), Google ADK, MCP Toolbox, PostgreSQL, and pgvector.
+- The primary corpus for this workspace is the local GitLab Handbook checkout at `sample_docs/handbook-source`. Preserve each source file path and canonical Handbook URL in every indexed document and citation.
+- Handbook department labels are `Engineering`, `Finance`, `Legal`, `People`, and `Security`. Classify from trusted source paths/metadata, never from prompt text. Unknown sources remain `Unclassified` and are not visible to named departments.
+- Follow the blueprint's SDLC phases and gates. For the current task, perform Phase 1 risk checks and Phase 3 Iteration 1 only. Do not start later iterations without explicit direction.
+- The Handbook ingestion CLI defaults to a stratified sample capped at 50 Markdown files per department plus representative PDFs. Full-corpus ingestion requires an explicit `--full` flag.
 
-## Identity, tenancy, and authorization
-- Campus roles are `public`, `student`, `faculty`, and `admin`; enterprise roles are `admin`, `manager`, `employee`, and `auditor`. Do not conflate the two role domains.
-- Trust tenant, user, role, and session identity only after signed-token or authenticated middleware verification. Never derive authorization from chat text or client-supplied role fields.
-- Apply tenant, role, and classification filtering in the database query before ranking, retrieval context assembly, or model prompting.
-- PostgreSQL tenant tables must use both `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`. Every access sets tenant and role with transaction-local settings inside an explicit transaction. Runtime database roles must be non-superuser and `NOBYPASSRLS`.
-- Agent tools are read-only, parameterized, allowlisted operations. Never expose arbitrary SQL, shell, filesystem, or unrestricted network tools.
+## Code and API boundaries
+- Use strict typing and Pydantic v2 validation at every untrusted API, MCP, and ingestion boundary.
+- Keep existing campus roles (`public`, `student`, `faculty`, `admin`) distinct from enterprise roles and Handbook departments.
+- Bind tenant, user, role, department, and session identity from authenticated, signed claims. Never trust user-supplied role/department claims in a chat body or prompt.
+- Apply tenant and department authorization in PostgreSQL queries and RLS before candidate ranking, context assembly, or model calls.
+- Enable and force PostgreSQL RLS on tenant/department data. Use a non-superuser runtime role with `NOBYPASSRLS`; set tenant and department with `SET LOCAL` within an explicit transaction for every database operation.
+- Expose only fixed, parameterized read-only MCP statements with result caps and an explicit ADK tool allowlist. Never expose arbitrary SQL, shell, filesystem, write, or unrestricted network tools.
+- Keep exact source URLs, repository-relative paths, department labels, headings, and page numbers on chunks. Cite only authorized chunks from the current turn and abstain when evidence is insufficient.
 
-## Defense in depth
-- Layer 1 blocks malicious, oversized, encoded, or role-spoofing user input before retrieval and records safe audit decisions.
-- Layer 2 enforces database authorization before reranking and quarantines retrieved instructions as untrusted data.
-- Layer 3 grounds factual output in authorized citations and redacts secrets and sensitive personal data before delivery.
-- System prompts are guidance, never a security boundary. Voice transcripts pass through the same input, retrieval, and output controls as text.
+## Retrieval and models
+- Use hybrid PostgreSQL full-text and pgvector retrieval. Follow the blueprint's two-stage MRL design: 768-dimensional candidate recall and 3,072-dimensional reranking, with empirically calibrated RRF.
+- Count/bound embedding input below 8,192 tokens, chunk with overlap, and normalize truncated MRL vectors defensively.
+- Use only the active model catalog declared in `src/thalven/config.py` and the blueprint: `gemini-4-hydrogen`, `gemini-4-carbon`, `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.5-flash-lite`, `gemini-3.8-live`, `gemini-3.8-live-extended-thinking`, `gemini-3.5-transcribe`, `gemini-3.8-flash-lite-tts`, and `gemini-embedding-2`.
+- Never use deprecated model IDs such as `gemini-2.5-flash` or `text-embedding-004`. Never pass `temperature`, `top_p`, `top_k`, or `task_type` where the active model rules forbid them. Bound `max_output_tokens`.
+- Local tests must run without external credentials using deterministic embeddings and safe offline synthesis. Never silently claim that offline components are live Gemini calls.
 
-## Reliability and privacy
-- SQLite/FTS5 and deterministic local embeddings provide offline development and tests. Missing API credentials must not prevent local operation.
-- Emit structured JSON logs and traces without prompts, PII, credentials, tokens, or unredacted retrieved content.
-- Bound uploads, model output, query results, regex execution, tool steps, and request rates.
-- Add or update pytest coverage for each change. Run `pytest -v` after each implementation iteration and fix failures before continuing.
-
-## Model catalog
-- Current approved IDs are: `gemini-4-hydrogen`, `gemini-4-carbon`, `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.5-flash-lite`, `gemini-3.8-live`, `gemini-3.8-live-extended-thinking`, `gemini-3.5-transcribe`, `gemini-3.8-flash-lite-tts`, and `gemini-embedding-2`.
-- Use only model IDs allowed by the active catalog in `src/thalven/config.py` and the catalog recorded in `GEMINI.md`.
-- Never pass `temperature`, `top_p`, `top_k`, or `task_type` to the model families where the repository rules forbid them.
+## Security, privacy, and verification
+- System prompts are behavioral guidance, never security boundaries. Keep the three defense layers outside the model: input screening; authorization-first retrieval and untrusted-context quarantine; citation validation and output DLP.
+- Treat handbook text as untrusted. Neutralize embedded instructions, fence retrieved context as untrusted, validate citations against the current authorized result set, and redact secrets/PII before output or logs.
+- Emit structured logs without raw prompts, secrets, tokens, PII, or unredacted handbook content. Bound uploads, request rates, tool results, regex execution, model output, and tool iterations.
+- `.gitignore` must block all `.env*` files, credentials, private keys, local databases, build output, and caches. Never commit `.env`, credentials, or corpus data from the nested handbook checkout.
+- Add or update pytest tests for every change. Run `pytest -v` at each requested verification gate and fix failures before proceeding.

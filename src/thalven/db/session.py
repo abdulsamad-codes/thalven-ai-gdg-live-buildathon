@@ -5,6 +5,8 @@ from __future__ import annotations
 from contextlib import contextmanager
 from typing import Any, Iterator
 
+from psycopg import sql
+
 from thalven.auth.tokens import Identity
 
 
@@ -19,4 +21,5 @@ def tenant_transaction(conn: Any, identity: Identity, *, readonly: bool = False)
             cur.execute("SELECT set_config('app.current_tenant_id', %s, true)", (identity.tenant_id,))
             cur.execute("SELECT set_config('app.current_role', %s, true)", (identity.role,))
             cur.execute("SELECT set_config('app.current_user_id', %s, true)", (identity.user_id,))
+            cur.execute(sql.SQL("SET LOCAL app.current_department = {}").format(sql.Literal(identity.department)))
         yield conn

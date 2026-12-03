@@ -11,6 +11,7 @@ CampusRole = Literal["public", "student", "faculty", "admin"]
 EnterpriseRole = Literal["admin", "manager", "employee", "auditor"]
 Role = Literal["public", "student", "faculty", "admin", "manager", "employee", "auditor"]
 Classification = Literal["public", "internal", "confidential", "restricted"]
+Department = Literal["Engineering", "Finance", "Legal", "People", "Security", "Unclassified"]
 
 
 class DocumentRecord(BaseModel):
@@ -18,6 +19,7 @@ class DocumentRecord(BaseModel):
 
     id: str = Field(min_length=1, max_length=128)
     tenant_id: str = Field(min_length=1, max_length=128)
+    department: Department = "Unclassified"
     title: str = Field(min_length=1, max_length=500)
     source_type: str = Field(default="upload", min_length=1, max_length=40)
     classification: Classification = "internal"
@@ -34,6 +36,7 @@ class ChunkRecord(BaseModel):
     id: str = Field(min_length=1, max_length=160)
     document_id: str = Field(min_length=1, max_length=128)
     tenant_id: str = Field(min_length=1, max_length=128)
+    department: Department = "Unclassified"
     chunk_index: int = Field(ge=0)
     section_heading: str = Field(default="", max_length=500)
     page_number: int = Field(default=1, ge=1)

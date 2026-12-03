@@ -75,7 +75,7 @@ def test_validate_regex_and_redos_timeout() -> None:
     # Catastrophic backtracking must time out cleanly rather than hanging
     redos = validate_regex(r"^(a+)+$", ["a" * 30 + "!"], timeout_seconds=1.0)
     assert redos["valid"] is False
-    assert "timed out" in redos["error"].lower()
+    assert "nested quantifier" in redos["error"].lower() or "timed out" in redos["error"].lower()
 
 
 def test_voice_pcm_and_cascaded_guardrail() -> None:

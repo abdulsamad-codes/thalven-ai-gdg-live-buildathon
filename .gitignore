@@ -2,6 +2,16 @@
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*credentials*.json
+*.db
+*.sqlite*
+node_modules/
+dist/
+.DS_Store
+uploads/
+tmp/
 
 # Python
 __pycache__/
@@ -19,6 +29,5 @@ venv/
 .ruff_cache/
 
 # Local data / artifacts
-*.db
 *.sqlite3
 .adk/

@@ -1,27 +1,29 @@
-# Thalven AI — Global Architectural Invariants
+# Thalven AI — Engineering and Security Invariants
 
-Product Name: **Thalven AI** (Enterprise Assistant for Hybrid RAG, Regex Authoring/Validation, and Bidirectional Voice).
+## Project and runtime
+- Thalven AI is a multi-tenant enterprise and campus/civic Agentic RAG assistant built with Python 3.10+, FastAPI, Pydantic v2, and the official `google-genai` SDK (`from google import genai`).
+- Use strict typing and Pydantic validation at every untrusted input boundary.
+- Keep `AGENTS.md` and `GEMINI.md` aligned. Existing project model rules in this file are authoritative: do not use deprecated Gemini model IDs or forbidden generation parameters.
 
-## Runtime & Environment
-- Python **3.10+** is mandatory (`google-adk[mcp]` compatibility).
-- `.gitignore` MUST block all `.env` and `.env.*` files, `__pycache__/`, and virtual environments. Never commit credentials or API keys to Git; use Google Cloud Secret Manager in production.
+## Identity, tenancy, and authorization
+- Campus roles are `public`, `student`, `faculty`, and `admin`; enterprise roles are `admin`, `manager`, `employee`, and `auditor`. Do not conflate the two role domains.
+- Trust tenant, user, role, and session identity only after signed-token or authenticated middleware verification. Never derive authorization from chat text or client-supplied role fields.
+- Apply tenant, role, and classification filtering in the database query before ranking, retrieval context assembly, or model prompting.
+- PostgreSQL tenant tables must use both `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`. Every access sets tenant and role with transaction-local settings inside an explicit transaction. Runtime database roles must be non-superuser and `NOBYPASSRLS`.
+- Agent tools are read-only, parameterized, allowlisted operations. Never expose arbitrary SQL, shell, filesystem, or unrestricted network tools.
 
-## Active Model Catalog (December 2026)
-- Complex Regex, Security & Code Orchestration: `gemini-4-hydrogen` (default) or `gemini-4-carbon`. Configure `thinking_level`; reasoning cannot be turned off.
-- High-Volume Routing, Subagents & Extraction: `gemini-3.5-flash-lite` (`minimal` thinking default for routing; `medium`/`high` for tool-calling subagents).
-- Balanced Coding & Multi-Step Agent Workflows: `gemini-3.8-flash` or `gemini-3.6-flash`. Preserve Thought signatures on multi-turn tool calls; never prefill model turns.
-- Native Bidirectional Voice Streaming: `gemini-3.8-live` or `gemini-3.8-live-extended-thinking` (16 kHz PCM in / 24 kHz PCM out).
-- Cascaded Speech Pipeline: `gemini-3.5-transcribe` (or Cloud STT V2 Chirp 3) + `gemini-3.8-flash-lite-tts`.
-- Multimodal RAG Embeddings: `gemini-embedding-2` (8,192 max input tokens, up to 3,072 dims via MRL; no `task_type` parameter).
+## Defense in depth
+- Layer 1 blocks malicious, oversized, encoded, or role-spoofing user input before retrieval and records safe audit decisions.
+- Layer 2 enforces database authorization before reranking and quarantines retrieved instructions as untrusted data.
+- Layer 3 grounds factual output in authorized citations and redacts secrets and sensitive personal data before delivery.
+- System prompts are guidance, never a security boundary. Voice transcripts pass through the same input, retrieval, and output controls as text.
 
-## Banned Models & Parameters
-- NEVER use deprecated models: `gemini-2.5-pro`, `gemini-2.5-flash`, `gemini-2.0-flash`, `gemini-3-pro-preview`, `gemini-3.5-flash`, `gemini-2.5-computer-use-preview-10-2025`, `gemini-3.1-flash-live-preview`, `gemini-2.5-flash-preview-tts`, `gemini-2.5-pro-preview-tts`, `gemini-3.1-flash-tts-preview`, `gemini-embedding-2-preview`, `text-embedding-004`.
-- NEVER pass `temperature`, `top_p`, or `top_k` to Gemini 3.6+ / 3.5 Flash-Lite / 4.x models.
+## Reliability and privacy
+- SQLite/FTS5 and deterministic local embeddings provide offline development and tests. Missing API credentials must not prevent local operation.
+- Emit structured JSON logs and traces without prompts, PII, credentials, tokens, or unredacted retrieved content.
+- Bound uploads, model output, query results, regex execution, tool steps, and request rates.
+- Add or update pytest coverage for each change. Run `pytest -v` after each implementation iteration and fix failures before continuing.
 
-## Security & Defense-in-Depth
-- System prompts are behavioral guidance only—never security boundaries.
-- Enforce three-layer defense outside the LLM:
-  1. Least-Privilege MCP Tool Boundary (`tools.yaml` fixed parameterized `SELECT` queries, read-only DB role, `tool_filter` allowlist). No `execute_sql` or open shell tools.
-  2. Caller-Scoped RBAC (`PolicyCheck` + `CallerScopePlugin`) + PostgreSQL `ENABLE ROW LEVEL SECURITY` / `FORCE ROW LEVEL SECURITY` with transaction-scoped `SET LOCAL`.
-  3. Input/Output Screening (`ModelArmorScreenPlugin` with `with_decoded_base64`, `sanitizeUserPrompt`, `sanitizeModelResponse`, and deterministic `redact_sensitive_patterns`).
-- `before_tool_callback` MUST return `None` to allow execution; returning any `dict` (even `{}`) short-circuits and skips the tool call.
+## Model catalog
+- Use only model IDs allowed by the active catalog in `src/thalven/config.py` and the catalog recorded in `GEMINI.md`.
+- Never pass `temperature`, `top_p`, `top_k`, or `task_type` to the model families where the repository rules forbid them.

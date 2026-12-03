@@ -6,7 +6,7 @@ import multiprocessing
 import re
 from typing import Any
 
-MAX_PATTERN_LENGTH = 512
+MAX_PATTERN_LENGTH = 200
 MAX_TEST_STRINGS = 25
 MAX_TEST_STRING_LENGTH = 2000
 DEFAULT_TIMEOUT_SECONDS = 2.0
@@ -17,6 +17,10 @@ _FLAG_MAP = {
     "s": re.DOTALL,
     "x": re.VERBOSE,
 }
+
+_NESTED_QUANTIFIER = re.compile(
+    r"\((?:\\.|[^()])*(?:[+*]|\{\d+(?:,\d*)?\})(?:\\.|[^()])*\)(?:[+*]|\{\d+(?:,\d*)?\})"
+)
 
 
 def _compile_and_match_worker(
@@ -59,6 +63,12 @@ def validate_regex(
         return {
             "valid": False,
             "error": f"Pattern exceeds maximum length of {MAX_PATTERN_LENGTH} characters.",
+            "results": [],
+        }
+    if _NESTED_QUANTIFIER.search(pattern):
+        return {
+            "valid": False,
+            "error": "Pattern contains a nested quantifier that can cause catastrophic backtracking.",
             "results": [],
         }
 

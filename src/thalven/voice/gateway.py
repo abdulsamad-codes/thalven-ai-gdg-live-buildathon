@@ -77,6 +77,8 @@ def create_voice_app(
         try:
             while True:
                 message = await websocket.receive()
+                if message.get("type") == "websocket.disconnect":
+                    break
                 if "bytes" in message and message["bytes"] is not None:
                     pcm = message["bytes"]
                     if not validate_pcm_frame(pcm):

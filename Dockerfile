@@ -11,6 +11,7 @@ RUN useradd --create-home --shell /bin/bash thalven
 
 COPY pyproject.toml ./
 COPY src ./src
+COPY static ./static
 
 RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir .

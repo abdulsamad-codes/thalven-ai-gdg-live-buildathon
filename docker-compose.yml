@@ -1,4 +1,4 @@
-# Local development stack: PostgreSQL 16 + pgvector + Thalven AI Gateway
+# Local development stack: PostgreSQL 17 + pgvector + secured Thalven demo
 services:
   postgres:
     image: pgvector/pgvector:pg17
@@ -22,8 +22,25 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      GOOGLE_CLOUD_PROJECT: ${GOOGLE_CLOUD_PROJECT:-local-project}
-      GOOGLE_CLOUD_LOCATION: ${GOOGLE_CLOUD_LOCATION:-us-central1}
-      POSTGRES_DSN: ${POSTGRES_DSN:-postgresql://thalven_readonly:changeme@postgres:5432/thalven_db}
+      DATABASE_URL: ${CONTAINER_DATABASE_URL:-postgresql://postgres:localdevpassword@postgres:5432/thalven_db}
+      DATABASE_ADMIN_URL: ${DATABASE_ADMIN_URL:-postgresql://postgres:localdevpassword@postgres:5432/thalven_db}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-local-demo-signing-secret-change-before-deployment}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      MCP_TOOLBOX_URL: http://mcp-broker:5000/mcp
+      APP_ENV: demo
     ports:
       - "8080:8080"
+    command: ["uvicorn", "thalven.demo:app", "--host", "0.0.0.0", "--port", "8080"]
+
+  mcp-broker:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${CONTAINER_DATABASE_URL:-postgresql://postgres:localdevpassword@postgres:5432/thalven_db}
+      DATABASE_ADMIN_URL: ${DATABASE_ADMIN_URL:-postgresql://postgres:localdevpassword@postgres:5432/thalven_db}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-local-demo-signing-secret-change-before-deployment}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      APP_ENV: demo
+    command: ["python", "-m", "thalven.mcp.identity_broker"]

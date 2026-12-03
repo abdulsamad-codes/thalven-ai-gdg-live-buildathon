@@ -1,111 +1,107 @@
-const roleSelect = document.getElementById("roleSelect");
-const docList = document.getElementById("docList");
 const msgInput = document.getElementById("msgInput");
-const rxInput = document.getElementById("rxInput");
-const sampleInput = document.getElementById("sampleInput");
 const replyBox = document.getElementById("replyBox");
-const regexBox = document.getElementById("regexBox");
-const badgeL1 = document.getElementById("badgeL1");
-const badgeL2 = document.getElementById("badgeL2");
-const badgeL3 = document.getElementById("badgeL3");
+const citationList = document.getElementById("citationList");
+const status = document.getElementById("status");
+const identityBadge = document.getElementById("identityBadge");
+const sendBtn = document.getElementById("sendBtn");
+const micBtn = document.getElementById("micBtn");
+const speakBtn = document.getElementById("ttsPlayBtn");
+let token = "";
+let spokenSummary = "";
 
-let lastSpokenSummary = "";
+async function establishSession() {
+  const response = await fetch("/api/demo/session", { method: "POST" });
+  if (!response.ok) throw new Error("Could not establish the demo session.");
+  const session = await response.json();
+  token = session.access_token;
+  identityBadge.textContent = `Signed demo identity · ${session.department} · ${session.role}`;
+}
 
-async function loadDocuments() {
-  const role = roleSelect.value;
-  const res = await fetch(`/api/documents?role=${encodeURIComponent(role)}`);
-  const data = await res.json();
-  docList.innerHTML = "";
-  for (const doc of data.documents || []) {
-    const li = document.createElement("li");
-    li.className = `doc-item ${doc.unlocked ? "unlocked" : "locked"}`;
-    li.textContent = `${doc.unlocked ? "[Unlocked]" : "[Restricted]"} ${doc.title}`;
-    docList.appendChild(li);
+function updateSecurity(result) {
+  const trace = result.security_trace || {};
+  document.getElementById("badgeL1").textContent = `Input screening: ${trace.input_guard_passed ? "passed" : "blocked"}`;
+  document.getElementById("badgeL2").textContent = `Department access: ${trace.rbac_department || "signed session"}`;
+  document.getElementById("badgeL3").textContent = `Citations: ${trace.output_guard_passed ? "verified" : "abstained"}`;
+}
+
+async function ask(message, voice = false) {
+  const text = message.trim();
+  if (!text || !token) return;
+  sendBtn.disabled = true;
+  status.textContent = "Checking authorized handbook sources…";
+  try {
+    const response = await fetch(voice ? "/api/voice/query" : "/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify(voice ? { transcript: text } : { message: text }),
+    });
+    if (!response.ok) throw new Error("The request could not be completed.");
+    const result = await response.json();
+    replyBox.textContent = result.reply || "";
+    spokenSummary = result.spoken_summary || "";
+    speakBtn.disabled = !spokenSummary;
+    citationList.replaceChildren();
+    for (const citation of result.citations || []) {
+      const item = document.createElement("li");
+      const link = document.createElement("a");
+      link.textContent = `${citation.title} · page ${citation.page} · ${citation.department}`;
+      link.href = citation.source_url || "#";
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      item.append(link);
+      if (citation.source_path) item.append(document.createTextNode(` (${citation.source_path})`));
+      citationList.append(item);
+    }
+    updateSecurity(result);
+    status.textContent = result.citations?.length ? "Answer verified against this turn's authorized sources." : "No cited evidence was found; the assistant abstained.";
+  } catch (error) {
+    status.textContent = error.message || "Request failed.";
+  } finally {
+    sendBtn.disabled = false;
   }
 }
 
-function updateTrace(trace, blocked) {
-  if (!trace) return;
-  badgeL1.textContent = `L1 Input Guard: ${trace.input_guard_passed ? "PASS" : "BLOCKED"}`;
-  badgeL1.className = `badge ${trace.input_guard_passed ? "ok" : "blocked"}`;
-
-  const quarantined = (trace.blocked_injection_chunks || []).length;
-  badgeL2.textContent = `L2 RBAC (${trace.retrieved_chunk_ids.length} chunks, ${quarantined} quarantined)`;
-  badgeL2.className = `badge ${quarantined > 0 ? "warn" : "ok"}`;
-
-  badgeL3.textContent = `L3 Citation & PII: ${trace.output_guard_passed && !blocked ? "VERIFIED" : "SANITIZED"}`;
-  badgeL3.className = `badge ${trace.output_guard_passed ? "ok" : "warn"}`;
-}
-
-async function sendQuery() {
-  const payload = {
-    message: msgInput.value.trim() || "What is the tuition fee?",
-    role: roleSelect.value,
-    regex_pattern: rxInput.value.trim() || null,
-    regex_samples: sampleInput.value ? [sampleInput.value] : [],
-  };
-  const res = await fetch("/api/chat", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  const data = await res.json();
-  replyBox.textContent = data.reply || "";
-  lastSpokenSummary = data.spoken_summary || data.reply || "";
-  regexBox.textContent = JSON.stringify(
-    { extracted_entities: data.extracted_entities, regex_validation: data.regex_validation },
-    null,
-    2
-  );
-  updateTrace(data.security_trace, data.blocked);
-}
-
-document.getElementById("sendBtn").addEventListener("click", sendQuery);
-roleSelect.addEventListener("change", loadDocuments);
-
-document.querySelectorAll(".chip").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    msgInput.value = btn.dataset.prompt || "";
-    sendQuery();
-  });
+sendBtn.addEventListener("click", () => ask(msgInput.value));
+msgInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); ask(msgInput.value); }
 });
+document.querySelectorAll(".chip").forEach((button) => button.addEventListener("click", () => {
+  msgInput.value = button.dataset.prompt || "";
+  ask(msgInput.value);
+}));
 
-document.getElementById("ingestForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const file = document.getElementById("fileInput").files[0];
-  if (!file) return;
-  const form = new FormData();
-  form.append("file", file);
-  form.append("allowed_roles", document.getElementById("uploadRoles").value);
-  await fetch("/api/ingest", { method: "POST", body: form });
-  await loadDocuments();
-});
-
-// Bidirectional Voice: Web Speech API STT + TTS controls
-const micBtn = document.getElementById("micBtn");
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 if (SpeechRecognition) {
-  const rec = new SpeechRecognition();
-  rec.lang = "en-US";
-  rec.onresult = (evt) => {
-    msgInput.value = evt.results[0][0].transcript;
-    micBtn.setAttribute("aria-pressed", "false");
-    sendQuery();
+  const recognition = new SpeechRecognition();
+  recognition.lang = "en-US";
+  recognition.interimResults = false;
+  recognition.maxAlternatives = 1;
+  recognition.onresult = (event) => {
+    const transcript = event.results[0][0].transcript;
+    msgInput.value = transcript;
+    ask(transcript, true);
   };
+  recognition.onerror = () => { status.textContent = "Voice recognition could not complete. You can type your question instead."; };
+  recognition.onend = () => micBtn.setAttribute("aria-pressed", "false");
   micBtn.addEventListener("click", () => {
     micBtn.setAttribute("aria-pressed", "true");
-    rec.start();
+    status.textContent = "Listening…";
+    recognition.start();
   });
+} else {
+  micBtn.disabled = true;
+  micBtn.title = "Voice recognition is not available in this browser.";
 }
 
-document.getElementById("ttsPlayBtn").addEventListener("click", () => {
-  if (!window.speechSynthesis || !lastSpokenSummary) return;
+speakBtn.addEventListener("click", () => {
+  if (!window.speechSynthesis || !spokenSummary) return;
   window.speechSynthesis.cancel();
-  const utter = new SpeechSynthesisUtterance(lastSpokenSummary);
-  utter.rate = parseFloat(document.getElementById("ttsRate").value || "1.0");
-  window.speechSynthesis.speak(utter);
+  window.speechSynthesis.speak(new SpeechSynthesisUtterance(spokenSummary));
 });
-document.getElementById("ttsPauseBtn").addEventListener("click", () => window.speechSynthesis?.pause());
 document.getElementById("ttsStopBtn").addEventListener("click", () => window.speechSynthesis?.cancel());
-
-loadDocuments();
+establishSession().catch((error) => {
+  identityBadge.textContent = "Secure demo session unavailable";
+  status.textContent = error.message;
+  sendBtn.disabled = true;
+  micBtn.disabled = true;
+});

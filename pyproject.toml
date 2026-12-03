@@ -40,3 +40,4 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["src"]
+markers = ["live_api: requires a Gemini API key, a reachable signed MCP broker, and seeded live PostgreSQL corpus"]

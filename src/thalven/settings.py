@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     rate_limit_rpm: int = Field(default=60, ge=1, le=10000)
     gcp_project_id: str = ""
     gcp_region: str = "us-central1"
+    demo_tenant_id: str = "gitlab-handbook"
+    demo_user_id: str = "handbook-demo-user"
+    demo_role: Literal["employee", "manager", "admin", "auditor"] = "employee"
+    demo_department: Literal["Engineering", "Finance", "Legal", "People", "Security"] = "Engineering"
 
     @model_validator(mode="after")
     def validate_production_secrets(self) -> "Settings":

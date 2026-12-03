@@ -303,6 +303,7 @@ class GroundedOutputPlugin(BasePlugin):
     async def before_run_callback(self, *, invocation_context: Any) -> Any:
         state = getattr(getattr(invocation_context, "session", None), "state", {})
         state["thalven_authorized_chunk_ids"] = []
+        state["thalven_authorized_chunks"] = []
         return None
 
     async def after_tool_callback(
@@ -311,12 +312,18 @@ class GroundedOutputPlugin(BasePlugin):
         if getattr(tool, "name", str(tool)) != "search_handbook":
             return result
         identifiers: set[str] = set()
+        chunks: dict[str, dict[str, Any]] = {}
 
         def collect(value: Any) -> None:
             if isinstance(value, dict):
                 chunk_id = value.get("chunk_id")
                 if isinstance(chunk_id, str):
                     identifiers.add(chunk_id)
+                    chunks[chunk_id] = {
+                        key: value[key] for key in (
+                            "chunk_id", "title", "page_number", "source_path", "source_url", "department",
+                        ) if key in value
+                    }
                 for nested in value.values():
                     collect(nested)
             elif isinstance(value, (list, tuple)):
@@ -326,6 +333,7 @@ class GroundedOutputPlugin(BasePlugin):
         collect(result)
         state = getattr(tool_context, "state", {})
         state["thalven_authorized_chunk_ids"] = sorted(identifiers)
+        state["thalven_authorized_chunks"] = [chunks[key] for key in sorted(chunks)]
         return result
 
     async def after_model_callback(self, *, callback_context: Any, llm_response: Any) -> Any:

@@ -31,7 +31,8 @@
 ```bash
 python -m venv .venv
 .venv\Scripts\activate
-pip install -e ".[dev]" httpx2 websockets
+pip install -e ".[dev]"
+Copy-Item .env.example .env
 pytest -v
 ```
 
@@ -41,10 +42,75 @@ Run the NFR-01 model currency gate:
 PYTHONPATH=src python scripts/check_model_currency.py
 ```
 
-Run local PostgreSQL + `pgvector` + Thalven AI Gateway:
+### Run the secured local demo (PostgreSQL + MCP + ADK)
 
 ```bash
-docker compose up --build
+docker compose up -d --build
+docker compose ps
+```
+
+The compose stack uses `pgvector/pgvector:pg17` and initializes a new local volume with
+`migrations/001_init.sql`. Local defaults are for development only. The demo identity is
+server-configured (`DEMO_DEPARTMENT`, `DEMO_ROLE`, `DEMO_TENANT_ID`, and `DEMO_USER_ID`);
+the browser cannot select or submit an identity. Every text request and browser-transcribed
+voice request uses a signed bearer session, the same ADK middleware, the fixed read-only MCP
+search, transaction-local PostgreSQL claims, and grounded citation/abstention checks.
+
+Open <http://localhost:8080>. Voice input uses browser SpeechRecognition; the resulting
+transcript is sent to `/api/voice/query` and follows the exact same guarded ADK path as
+`/api/chat`. Speech output uses the guardrail-redacted spoken summary. Both buttons can be
+operated by keyboard, the page labels its controls, announces request status, and displays
+the signed department and verified source links. The direct Gemini Live WebSocket client
+remains a separate low-latency building block; it is not enabled in this regulated demo.
+
+### Ingest GitLab Handbook
+
+The CLI defaults to 50 Markdown files per supported department plus a representative PDF.
+Use SQLite for an offline local run:
+
+```bash
+python scripts/ingest_handbook.py --database-url sqlite:///./thalven.db
+```
+
+To seed the compose database from the repository checkout after startup:
+
+```bash
+python scripts/ingest_handbook.py --database-url postgresql://postgres:localdevpassword@localhost:5432/thalven_db
+```
+
+Use `--full` only when intentionally indexing the entire local Handbook checkout:
+
+```bash
+python scripts/ingest_handbook.py --full --database-url postgresql://postgres:localdevpassword@localhost:5432/thalven_db
+```
+
+For a local non-container run, start the broker and demo in separate terminals after setting
+`DATABASE_URL`, `JWT_SECRET_KEY`, and `MCP_TOOLBOX_URL` in `.env`:
+
+```bash
+python -m thalven.mcp.identity_broker
+```
+
+```bash
+python -m uvicorn thalven.demo:app --host 127.0.0.1 --port 8080
+```
+
+### Verification
+
+```bash
+pytest -v
+pytest -m live_api -v
+```
+
+The `live_api` gate skips when `GEMINI_API_KEY` is absent. With a key, it probes the requested
+`gemini-embedding-001` endpoint separately, then tests grounded ADK retrieval through the
+current `gemini-embedding-2` index and one out-of-scope abstention. These embedding spaces are
+incompatible, so the legacy probe vector is never used for retrieval. Set
+`THALVEN_TEST_POSTGRES_DSN` to a disposable admin Postgres DSN to run the live forced-RLS gate.
+
+For production, replace all local passwords and signing keys with Secret Manager secrets,
+provide a non-superuser `NOBYPASSRLS` login, use private service networking, and deploy the
+MCP broker and API with narrow service identities.
 ```
 # GitLab Handbook Iteration 1
 

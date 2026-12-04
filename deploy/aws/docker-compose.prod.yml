@@ -1,0 +1,113 @@
+name: thalven-ai
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-thalven_db}
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD in .env}
+      POSTGRES_ADMIN_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD in .env}
+      DB_APP_USER: ${DB_APP_USER:-thalven_app}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?Set DB_APP_PASSWORD in .env}
+      DB_MCP_USER: ${DB_MCP_USER:-thalven_readonly}
+      DB_MCP_PASSWORD: ${DB_MCP_PASSWORD:?Set DB_MCP_PASSWORD in .env}
+      MIGRATOR_POSTGRES_DSN: ${MIGRATOR_POSTGRES_DSN:?Set MIGRATOR_POSTGRES_DSN in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  mcp-broker:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    command: ["python", "-m", "thalven.mcp.identity_broker"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      APP_ENV: ${ENVIRONMENT:-production}
+      POSTGRES_DSN: ${MCP_POSTGRES_DSN:?Set MCP_POSTGRES_DSN in .env}
+      DATABASE_URL: ${MCP_POSTGRES_DSN:?Set MCP_POSTGRES_DSN in .env}
+      SESSION_SIGNING_SECRET: ${SESSION_SIGNING_SECRET:?Set SESSION_SIGNING_SECRET in .env}
+      JWT_SECRET_KEY: ${SESSION_SIGNING_SECRET:?Set SESSION_SIGNING_SECRET in .env}
+      MCP_BEARER_TOKEN: ${MCP_BEARER_TOKEN:?Set MCP_BEARER_TOKEN in .env}
+      MCP_PORT: "8080"
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-${GOOGLE_API_KEY:-}}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-${GEMINI_API_KEY:-}}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-gemini-embedding-2}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-768}
+      THALVEN_FORCE_LOCAL_EMBEDDINGS: ${THALVEN_FORCE_LOCAL_EMBEDDINGS:-false}
+      OFFLINE_TEST_MODE: "false"
+    expose:
+      - "8080"
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s=socket.create_connection(('127.0.0.1',8080),2); s.close()"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 15s
+
+  web:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    command: ["uvicorn", "thalven.demo:app", "--host", "0.0.0.0", "--port", "8080"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mcp-broker:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      APP_ENV: ${ENVIRONMENT:-production}
+      APP_PORT: ${APP_PORT:-8080}
+      POSTGRES_DSN: ${POSTGRES_DSN:?Set POSTGRES_DSN in .env}
+      DATABASE_URL: ${POSTGRES_DSN:?Set POSTGRES_DSN in .env}
+      SESSION_SIGNING_SECRET: ${SESSION_SIGNING_SECRET:?Set SESSION_SIGNING_SECRET in .env}
+      JWT_SECRET_KEY: ${SESSION_SIGNING_SECRET:?Set SESSION_SIGNING_SECRET in .env}
+      MCP_BROKER_URL: ${MCP_BROKER_URL:-http://mcp-broker:8080/mcp}
+      MCP_TOOLBOX_URL: ${MCP_BROKER_URL:-http://mcp-broker:8080/mcp}
+      MCP_BEARER_TOKEN: ${MCP_BEARER_TOKEN:?Set MCP_BEARER_TOKEN in .env}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-${GOOGLE_API_KEY:-}}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-${GEMINI_API_KEY:-}}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      LLM_MODEL: ${LLM_MODEL:-gemini-3.8-flash}
+      FAST_MODEL: ${FAST_MODEL:-gemini-3.5-flash-lite}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-gemini-embedding-2}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-768}
+      OFFLINE_TEST_MODE: "false"
+      RATE_LIMIT_RPM: ${RATE_LIMIT_RPM:-60}
+      GCP_PROJECT_ID: ${GCP_PROJECT_ID:-}
+      GCP_REGION: ${GCP_REGION:-us-central1}
+      MODEL_ARMOR_TEMPLATE_ID: ${MODEL_ARMOR_TEMPLATE_ID:-}
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+networks:
+  backend:
+    driver: bridge
+
+volumes:
+  pgdata:

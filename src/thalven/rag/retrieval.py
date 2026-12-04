@@ -19,7 +19,7 @@ class TenantScope:
 def apply_rls_scope_sync(conn: Any, scope: TenantScope) -> None:
     """Set transaction-scoped RLS variables inside an active SQL transaction."""
     with conn.cursor() as cur:
-        cur.execute("SELECT set_config('app.current_tenant_id', %s, true)", (scope.tenant_id,))
+        cur.execute("SELECT set_config('app.current_tenant', %s, true)", (scope.tenant_id,))
         cur.execute("SELECT set_config('app.current_user_id', %s, true)", (scope.user_id,))
         cur.execute("SELECT set_config('app.user_clearance', %s, true)", (str(scope.clearance_level),))
         cur.execute("SELECT set_config('app.user_role', %s, true)", (scope.user_role,))
@@ -28,7 +28,7 @@ def apply_rls_scope_sync(conn: Any, scope: TenantScope) -> None:
 async def apply_rls_scope_async(conn: Any, scope: TenantScope) -> None:
     """Async variant setting transaction-scoped RLS variables inside an active transaction."""
     async with conn.cursor() as cur:
-        await cur.execute("SELECT set_config('app.current_tenant_id', %s, true)", (scope.tenant_id,))
+        await cur.execute("SELECT set_config('app.current_tenant', %s, true)", (scope.tenant_id,))
         await cur.execute("SELECT set_config('app.current_user_id', %s, true)", (scope.user_id,))
         await cur.execute("SELECT set_config('app.user_clearance', %s, true)", (str(scope.clearance_level),))
         await cur.execute("SELECT set_config('app.user_role', %s, true)", (scope.user_role,))

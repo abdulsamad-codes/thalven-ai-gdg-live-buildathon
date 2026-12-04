@@ -128,6 +128,39 @@ incompatible, so the legacy probe vector is never used for retrieval. Set
 For production, replace all local passwords and signing keys with Secret Manager secrets,
 provide a non-superuser `NOBYPASSRLS` login, use private service networking, and deploy the
 MCP broker and API with narrow service identities.
+
+### AWS EC2 deployment
+
+The production Compose deployment is in `deploy/aws/docker-compose.prod.yml`; the idempotent
+Ubuntu/EC2 setup script and operator guide are `deploy/aws/deploy.sh` and
+`deploy/aws/AWS_DEPLOY.md`. It publishes only the web port; PostgreSQL and the identity-aware
+MCP broker are reachable only on the private Compose bridge. The app uses `thalven_app`, and
+the broker uses `thalven_readonly`; the migration administrator DSN is used only by the deploy
+script. All three database principals must have independent credentials and the runtime roles
+must remain `NOBYPASSRLS`.
+
+On EC2, configure `.env` with `POSTGRES_DSN`, `MCP_POSTGRES_DSN`, `MIGRATOR_POSTGRES_DSN`,
+`DB_APP_USER`, `DB_APP_PASSWORD`, `DB_MCP_USER`, `DB_MCP_PASSWORD`,
+`POSTGRES_ADMIN_PASSWORD`, `SESSION_SIGNING_SECRET`, `MCP_BEARER_TOKEN`, and `GEMINI_API_KEY`.
+The values must be unique production secrets; the sample values in `.env.example` are placeholders.
+Set `ENVIRONMENT=production` and `OFFLINE_TEST_MODE=false`. Use `COOKIE_SECURE=true` when
+HTTPS is provided by a load balancer or reverse proxy. Direct HTTP with `COOKIE_SECURE=false`
+is only intended for a temporary EC2 smoke test.
+
+```bash
+cp .env.example .env
+chmod 600 .env
+# Edit .env with production values, then:
+chmod +x deploy/aws/deploy.sh
+./deploy/aws/deploy.sh
+```
+
+The deploy script validates settings without displaying secret values, starts PostgreSQL 17
+with pgvector, applies the migrations, provisions/checks the restricted login roles and forced
+RLS, then starts the MCP broker and web service. If the handbook index is empty and the local
+`sample_docs/handbook-source` checkout exists on the EC2 host, it ingests the 12-file-per-
+department sample. The local handbook checkout, docs, audits, tests, caches, `.env`, and local
+database files are excluded from Docker build contexts.
 ```
 # GitLab Handbook Iteration 1
 
@@ -139,8 +172,8 @@ the full supported handbook corpus. Local runs use deterministic offline embeddi
 
 For PostgreSQL, apply `migrations/001_init.sql` as a database administrator, then run the same
 CLI with `--database-url postgresql://...`. The connecting login must be a member of the
-non-superuser `thalvin_app` role for ingestion and application retrieval; use the separate
-`thalvin_readonly` principal for MCP Toolbox. Every application database operation must use
+non-superuser `thalven_app` role for ingestion and application retrieval; use the separate
+`thalven_readonly` principal for MCP Toolbox. Every application database operation must use
 `tenant_transaction`, which sets the verified tenant, role, user, and department claims locally
 for that transaction. `mcp/handbook-tools.yaml` exposes only the fixed, read-only
 `search_handbook` query. The MCP connection must be established by a trusted identity-aware
@@ -156,7 +189,7 @@ The identity-aware MCP endpoint is started with `python -m thalven.mcp.identity_
 setting `DATABASE_URL` to PostgreSQL and `JWT_SECRET_KEY` to the server-side signing secret.
 It accepts only a signed bearer token on the MCP HTTP request and exposes only `query_text` to
 the model. The broker verifies the claims, creates transaction-local tenant/role/user/department
-settings, switches to the `thalvin_readonly` database role, then runs the fixed dense-plus-FTS
+settings, switches to the `thalven_readonly` database role, then runs the fixed dense-plus-FTS
 query. Caller identity is never accepted in MCP tool arguments. `build_handbook_runner` requires
 the authenticated caller token and verification secret, and registers PolicyCheck, CallerScope,
 Model Armor, and grounded output validation in order.
@@ -179,14 +212,24 @@ cannot be reached; authentication, privilege, extension, or migration failures f
 | `APP_ENV` | Runtime mode | `development` |
 | `DATABASE_URL` | App database DSN | `sqlite:///./thalven.db` |
 | `DATABASE_ADMIN_URL` | Optional migration/admin DSN | empty |
+| `POSTGRES_DSN` | Production application DSN (`thalven_app`) | set in deployment `.env` |
+| `MCP_POSTGRES_DSN` | Production broker DSN (`thalven_readonly`) | set in deployment `.env` |
+| `MIGRATOR_POSTGRES_DSN` | Migration-only administrator DSN | set in deployment `.env` |
 | `JWT_SECRET_KEY` | Signed session token secret | local placeholder; replace for deployment |
+| `SESSION_SIGNING_SECRET` | Preferred shared browser/MCP caller-signing key | set in deployment `.env` |
 | `GEMINI_API_KEY` | Optional Gemini embedding and synthesis access | empty |
+| `GOOGLE_API_KEY` | Alternate Google SDK API key name | empty |
 | `LLM_MODEL` | Synthesis model | `gemini-3.8-flash` |
+| `FAST_MODEL` | Lightweight routing/synthesis model | `gemini-3.5-flash-lite` |
 | `EMBEDDING_MODEL` / `EMBEDDING_DIM` | Embedding index model and dimensions | `gemini-embedding-2` / `768` |
 | `MCP_TOOLBOX_URL` | Signed read-only broker endpoint | `http://127.0.0.1:5000/mcp` |
+| `MCP_BROKER_URL` / `MCP_BEARER_TOKEN` | Production MCP endpoint and internal service secret | set in deployment `.env` |
+| `ENVIRONMENT` / `APP_PORT` / `COOKIE_SECURE` | Deployment mode, published port, HTTPS cookie setting | `development` / `8080` / `false` |
+| `DB_APP_USER` / `DB_APP_PASSWORD` | Restricted application DB principal | `thalven_app` / deployment secret |
+| `DB_MCP_USER` / `DB_MCP_PASSWORD` | Restricted read-only broker DB principal | `thalven_readonly` / deployment secret |
 | `GCP_PROJECT_ID` / `GCP_REGION` | Optional Google Cloud settings | empty / `us-central1` |
-| `POSTGRES_ADMIN_PASSWORD` | Local Compose administrator password | `localdevpassword` |
-| `POSTGRES_USER` / `POSTGRES_PASSWORD` | MCP read-only database account | configure locally |
+| `POSTGRES_ADMIN_PASSWORD` | Local Compose administrator password | configure locally |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` | Local MCP database account | configure locally |
 
 The remaining optional settings for voice, local demo identity, Model Armor, telemetry,
 and local embedding-mode selection are listed in `.env.example`.
@@ -216,8 +259,11 @@ migrations/        PostgreSQL + pgvector and user-table migrations
 mcp/               Read-only Toolbox query definitions
 scripts/            Ingestion, launch, calibration, and verification commands
 tests/              Offline, auth, RLS, retrieval, UI-route, and live integration tests
-sample_docs/        Small local fixtures and the ignored Handbook checkout
-deploy/             Cloud Run service configuration
+sample_docs/        Local fixtures and ignored Handbook checkout
+docs/               Local blueprint documents (excluded from Git and Docker contexts)
+audit/              Local project audit/prompt artifacts (excluded from Git and Docker contexts)
+deploy/aws/         EC2 production Compose, deployment script, and operator guide
+deploy/gcp/         Cloud Run service template
 ```
 
 ## Troubleshooting and current limits

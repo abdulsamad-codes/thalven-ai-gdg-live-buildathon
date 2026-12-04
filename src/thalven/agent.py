@@ -133,6 +133,8 @@ def build_handbook_runner(
         raise ValueError("A signed caller token and valid identity verification secret are required.")
     identity = decode_access_token(caller_token, token_secret)
     headers = {"Authorization": f"Bearer {caller_token}"}
+    if cfg.mcp_bearer_token:
+        headers["X-Thalven-MCP-Token"] = cfg.mcp_bearer_token
     from google.adk.tools.mcp_tool import McpToolset, StreamableHTTPConnectionParams
 
     handbook_toolset = McpToolset(

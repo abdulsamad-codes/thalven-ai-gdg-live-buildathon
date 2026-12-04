@@ -125,12 +125,14 @@ def create_demo_app(
     cfg = settings or get_settings()
     user_store = UserStore(cfg.database_admin_url or cfg.database_url)
     user_store.initialize()
-    user_store.seed_demo_accounts()
+    if cfg.app_env != "production":
+        user_store.seed_demo_accounts()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         user_store.initialize()
-        user_store.seed_demo_accounts()
+        if cfg.app_env != "production":
+            user_store.seed_demo_accounts()
         yield
         user_store.close()
         closed: set[int] = set()
@@ -234,7 +236,8 @@ def create_demo_app(
             department=user["department"], secret=cfg.jwt_secret_key.get_secret_value(),
         )
         response.set_cookie(
-            "thalven_session", token, httponly=True, secure=cfg.app_env == "production",
+            "thalven_session", token, httponly=True,
+            secure=cfg.cookie_secure if cfg.cookie_secure is not None else cfg.app_env == "production",
             samesite="lax", max_age=3600, path="/",
         )
         return {
@@ -259,8 +262,11 @@ def create_demo_app(
 
     @app.post("/api/auth/logout")
     async def logout(response: Response) -> dict[str, bool]:
-        response.delete_cookie("thalven_session", path="/", httponly=True, secure=cfg.app_env == "production",
-                               samesite="lax")
+        response.delete_cookie(
+            "thalven_session", path="/", httponly=True,
+            secure=cfg.cookie_secure if cfg.cookie_secure is not None else cfg.app_env == "production",
+            samesite="lax",
+        )
         return {"ok": True}
 
     @app.get("/api/auth/me")

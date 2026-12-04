@@ -59,13 +59,9 @@ class UserStore:
     def initialize(self) -> None:
         if self._pool is not None:
             with self._pool.connection() as conn:
-                conn.execute("""CREATE TABLE IF NOT EXISTS users (
-                    id TEXT PRIMARY KEY, full_name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
-                    password_hash TEXT NOT NULL, department TEXT NOT NULL CHECK(department IN
-                    ('Engineering','Finance','Legal','People','Security')),
-                    role TEXT NOT NULL DEFAULT 'employee' CHECK(role IN ('employee','manager','admin','auditor')),
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT now())""")
-                conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email)")
+                exists = conn.execute("SELECT to_regclass('public.users') IS NOT NULL").fetchone()[0]
+                if not exists:
+                    raise RuntimeError("PostgreSQL users table is missing; apply migrations/002_auth_users.sql first.")
         else:
             assert self._sqlite is not None
             with self._lock, self._sqlite:

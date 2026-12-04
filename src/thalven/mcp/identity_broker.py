@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import logging
+import hmac
 import time
 from typing import Any
 
@@ -17,12 +18,14 @@ logger = logging.getLogger(__name__)
 class IdentityAwareHandbookBroker:
     """Expose fixed read-only retrieval; identity is verified from HTTP auth, never tool args."""
 
-    def __init__(self, repository: PostgresRepository, embedder: EmbeddingProvider, token_secret: str) -> None:
+    def __init__(self, repository: PostgresRepository, embedder: EmbeddingProvider, token_secret: str,
+                 service_token: str = "") -> None:
         if len(token_secret) < 32:
             raise ValueError("The identity broker requires a signing secret of at least 32 characters.")
         self.repository = repository
         self.embedder = embedder
         self.token_secret = token_secret
+        self.service_token = service_token
 
     def identity_from_authorization(self, authorization: str | None) -> Identity:
         scheme, _, token = (authorization or "").partition(" ")
@@ -30,10 +33,13 @@ class IdentityAwareHandbookBroker:
             raise TokenError("A signed bearer identity token is required.")
         return decode_access_token(token.strip(), self.token_secret)
 
-    def search(self, authorization: str | None, query_text: str) -> dict[str, Any]:
+    def search(self, authorization: str | None, query_text: str,
+               service_token: str | None = None) -> dict[str, Any]:
         """Embed and search within claims recovered from the signed bearer token."""
         if not query_text.strip() or len(query_text) > 12000:
             return {"results": [], "_diagnostics": {"abstain_reason": "invalid_or_empty_query"}}
+        if self.service_token and not hmac.compare_digest(service_token or "", self.service_token):
+            return {"results": [], "_diagnostics": {"abstain_reason": "invalid_broker_service_token"}}
         identity = self.identity_from_authorization(authorization)
         started = time.perf_counter()
         embed_started = time.perf_counter()
@@ -112,7 +118,8 @@ class IdentityAwareHandbookBroker:
         def search_handbook(query_text: str, context: Any) -> dict[str, Any]:
             request = context.request_context.request
             headers = getattr(request, "headers", {})
-            return self.search(headers.get("authorization"), query_text)
+            return self.search(headers.get("authorization"), query_text,
+                               headers.get("x-thalven-mcp-token"))
 
         # MCP inspects the runtime annotation to keep Context out of the model schema.
         search_handbook.__annotations__["context"] = Context
@@ -147,7 +154,10 @@ def build_identity_aware_handbook_broker(
         if gemini_api_key and not force_local_embeddings else OfflineHashEmbedder(embedding_dimension)
     )
     logger.info("MCP broker embedding mode: %s", "local" if force_local_embeddings or not gemini_api_key else "gemini")
-    return IdentityAwareHandbookBroker(PostgresRepository(database_url), embedder, token_secret)
+    return IdentityAwareHandbookBroker(
+        PostgresRepository(database_url), embedder, token_secret,
+        service_token=os.getenv("MCP_BEARER_TOKEN", ""),
+    )
 
 
 def main() -> None:
@@ -164,7 +174,8 @@ def main() -> None:
     )
     server = broker.create_server()
     try:
-        asyncio.run(server.run_streamable_http_async(host="0.0.0.0", port=5000, stateless_http=True))
+        port = int(os.getenv("MCP_PORT", "5000"))
+        asyncio.run(server.run_streamable_http_async(host="0.0.0.0", port=port, stateless_http=True))
     finally:
         broker.close()
 

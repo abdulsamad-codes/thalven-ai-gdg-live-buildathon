@@ -92,10 +92,10 @@ def test_signed_demo_identity_token_is_verified_and_tamper_evident() -> None:
 
 def test_postgres_migration_forces_rls_and_uses_non_bypass_roles() -> None:
     migration = (ROOT / "migrations" / "001_init.sql").read_text(encoding="utf-8")
-    assert "CREATE ROLE thalvin_app NOLOGIN NOSUPERUSER" in migration
+    assert "CREATE ROLE thalven_app NOLOGIN NOSUPERUSER" in migration
     assert "NOBYPASSRLS" in migration
     for table in ("documents", "document_chunks", "audit_logs"):
         assert f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY" in migration
         assert f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY" in migration
-    assert "app.current_tenant_id" in migration
+    assert "app.current_tenant" in migration
     assert "app.current_role" in migration

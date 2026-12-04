@@ -44,7 +44,7 @@ def test_live_postgres_department_rls_and_hybrid_retrieval() -> None:
         connection.execute(psycopg.sql.SQL("SET search_path TO {}, public").format(psycopg.sql.Identifier(schema)))
         connection.execute(MIGRATION.read_text(encoding="utf-8"), prepare=False)
         register_vector(connection)
-        connection.execute(psycopg.sql.SQL("GRANT USAGE ON SCHEMA {} TO thalvin_app, thalvin_readonly").format(
+        connection.execute(psycopg.sql.SQL("GRANT USAGE ON SCHEMA {} TO thalven_app, thalven_readonly").format(
             psycopg.sql.Identifier(schema)
         ))
 
@@ -73,7 +73,7 @@ def test_live_postgres_department_rls_and_hybrid_retrieval() -> None:
 
         # Make the non-superuser runtime role the table owner. FORCE RLS must still apply.
         for table in ("documents", "document_chunks"):
-            connection.execute(psycopg.sql.SQL("ALTER TABLE {} OWNER TO thalvin_app").format(
+            connection.execute(psycopg.sql.SQL("ALTER TABLE {} OWNER TO thalven_app").format(
                 psycopg.sql.Identifier(table)
             ))
         repository = PostgresRepository(connection=connection)
@@ -101,8 +101,8 @@ def test_live_postgres_department_rls_and_hybrid_retrieval() -> None:
         # Prove transaction-local department claims isolate each identity and do not stick.
         for department in departments:
             with connection.transaction():
-                connection.execute("SET LOCAL ROLE thalvin_app")
-                connection.execute("SELECT set_config('app.current_tenant_id', %s, true)", ("test-tenant",))
+                connection.execute("SET LOCAL ROLE thalven_app")
+                connection.execute("SELECT set_config('app.current_tenant', %s, true)", ("test-tenant",))
                 connection.execute("SELECT set_config('app.current_role', %s, true)", ("employee",))
                 connection.execute("SELECT set_config('app.current_user_id', %s, true)", (department,))
                 connection.execute("SELECT set_config('app.current_department', %s, true)", (department,))

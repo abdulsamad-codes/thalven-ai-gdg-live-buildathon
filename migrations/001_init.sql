@@ -1,14 +1,14 @@
--- PostgreSQL 16 + pgvector schema. Run as a database administrator.
+-- PostgreSQL 17 + pgvector schema. Run as a database administrator.
 CREATE EXTENSION IF NOT EXISTS vector;
 
 DO $$ BEGIN
-    CREATE ROLE thalvin_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+    CREATE ROLE thalven_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN
-    CREATE ROLE thalvin_readonly NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+    CREATE ROLE thalven_readonly NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-ALTER ROLE thalvin_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
-ALTER ROLE thalvin_readonly NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+ALTER ROLE thalven_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+ALTER ROLE thalven_readonly NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
 
 CREATE TABLE IF NOT EXISTS tenants (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -79,15 +79,15 @@ ALTER TABLE audit_logs FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS tenant_self_access ON tenants;
 CREATE POLICY tenant_self_access ON tenants FOR SELECT
-    USING (id = current_setting('app.current_tenant_id', true));
+    USING (id = current_setting('app.current_tenant', true));
 DROP POLICY IF EXISTS tenant_self_insert ON tenants;
 CREATE POLICY tenant_self_insert ON tenants FOR INSERT
-    WITH CHECK (id = current_setting('app.current_tenant_id', true));
+    WITH CHECK (id = current_setting('app.current_tenant', true));
 
 DROP POLICY IF EXISTS tenant_document_access ON documents;
 CREATE POLICY tenant_document_access ON documents FOR ALL
     USING (
-        tenant_id = current_setting('app.current_tenant_id', true)
+        tenant_id = current_setting('app.current_tenant', true)
         AND lower(trim(department)) = lower(trim(current_setting('app.current_department', true)))
         AND current_setting('app.current_role', true) = ANY(allowed_roles)
         AND CASE current_setting('app.current_role', true)
@@ -98,7 +98,7 @@ CREATE POLICY tenant_document_access ON documents FOR ALL
             ELSE false END
     )
     WITH CHECK (
-        tenant_id = current_setting('app.current_tenant_id', true)
+        tenant_id = current_setting('app.current_tenant', true)
         AND lower(trim(department)) = lower(trim(current_setting('app.current_department', true)))
         AND current_setting('app.current_role', true) = ANY(allowed_roles)
         AND CASE current_setting('app.current_role', true)
@@ -112,7 +112,7 @@ CREATE POLICY tenant_document_access ON documents FOR ALL
 DROP POLICY IF EXISTS tenant_chunk_access ON document_chunks;
 CREATE POLICY tenant_chunk_access ON document_chunks FOR ALL
     USING (
-        tenant_id = current_setting('app.current_tenant_id', true)
+        tenant_id = current_setting('app.current_tenant', true)
         AND lower(trim(department)) = lower(trim(current_setting('app.current_department', true)))
         AND current_setting('app.current_role', true) = ANY(allowed_roles)
         AND CASE current_setting('app.current_role', true)
@@ -126,7 +126,7 @@ CREATE POLICY tenant_chunk_access ON document_chunks FOR ALL
                       AND lower(trim(d.department))=lower(trim(document_chunks.department)))
     )
     WITH CHECK (
-        tenant_id = current_setting('app.current_tenant_id', true)
+        tenant_id = current_setting('app.current_tenant', true)
         AND lower(trim(department)) = lower(trim(current_setting('app.current_department', true)))
         AND current_setting('app.current_role', true) = ANY(allowed_roles)
         AND CASE current_setting('app.current_role', true)
@@ -145,20 +145,20 @@ DROP POLICY IF EXISTS tenant_audit_read ON audit_logs;
 DROP POLICY IF EXISTS tenant_audit_insert ON audit_logs;
 CREATE POLICY tenant_audit_read ON audit_logs FOR SELECT
     USING (
-        tenant_id = current_setting('app.current_tenant_id', true)
+        tenant_id = current_setting('app.current_tenant', true)
         AND lower(trim(department)) = lower(trim(current_setting('app.current_department', true)))
         AND current_setting('app.current_role', true) IN ('admin','auditor')
     );
 DROP POLICY IF EXISTS tenant_guardrail_event_read ON audit_logs;
 CREATE POLICY tenant_guardrail_event_read ON audit_logs FOR SELECT
     USING (
-        tenant_id = current_setting('app.current_tenant_id', true)
+        tenant_id = current_setting('app.current_tenant', true)
         AND lower(trim(department)) = lower(trim(current_setting('app.current_department', true)))
         AND action = 'guardrail_event'
     );
 CREATE POLICY tenant_audit_insert ON audit_logs FOR INSERT
     WITH CHECK (
-        tenant_id = current_setting('app.current_tenant_id', true)
+        tenant_id = current_setting('app.current_tenant', true)
         AND lower(trim(department)) = lower(trim(current_setting('app.current_department', true)))
         AND user_id = current_setting('app.current_user_id', true)
         AND role = current_setting('app.current_role', true)
@@ -181,11 +181,11 @@ CREATE TABLE IF NOT EXISTS thalven_metadata (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-GRANT USAGE ON SCHEMA public TO thalvin_app, thalvin_readonly;
-GRANT SELECT, INSERT, UPDATE, DELETE ON tenants, documents, document_chunks, audit_logs TO thalvin_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON users TO thalvin_app;
-GRANT SELECT, INSERT, UPDATE ON thalven_metadata TO thalvin_app;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO thalvin_app;
-GRANT SELECT ON documents, document_chunks TO thalvin_readonly;
-GRANT SELECT ON documents, document_chunks TO thalvin_app;
-GRANT SELECT ON tenants, audit_logs TO thalvin_readonly;
+GRANT USAGE ON SCHEMA public TO thalven_app, thalven_readonly;
+GRANT SELECT, INSERT, UPDATE, DELETE ON tenants, documents, document_chunks, audit_logs TO thalven_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON users TO thalven_app;
+GRANT SELECT, INSERT, UPDATE ON thalven_metadata TO thalven_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO thalven_app;
+GRANT SELECT ON documents, document_chunks TO thalven_readonly;
+GRANT SELECT ON documents, document_chunks TO thalven_app;
+GRANT SELECT ON tenants, audit_logs TO thalven_readonly;

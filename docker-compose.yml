@@ -23,8 +23,8 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: ${CONTAINER_DATABASE_URL:-postgresql://postgres:localdevpassword@postgres:5432/thalven_db}
-      DATABASE_ADMIN_URL: ${DATABASE_ADMIN_URL:-postgresql://postgres:localdevpassword@postgres:5432/thalven_db}
+      DATABASE_URL: ${CONTAINER_DATABASE_URL:-postgresql://postgres:${POSTGRES_ADMIN_PASSWORD:-localdevpassword}@postgres:5432/thalven_db}
+      DATABASE_ADMIN_URL: ${DATABASE_ADMIN_URL:-postgresql://postgres:${POSTGRES_ADMIN_PASSWORD:-localdevpassword}@postgres:5432/thalven_db}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-local-demo-signing-secret-change-before-deployment}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       MCP_TOOLBOX_URL: http://mcp-broker:5000/mcp
@@ -46,8 +46,8 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: ${CONTAINER_DATABASE_URL:-postgresql://postgres:localdevpassword@postgres:5432/thalven_db}
-      DATABASE_ADMIN_URL: ${DATABASE_ADMIN_URL:-postgresql://postgres:localdevpassword@postgres:5432/thalven_db}
+      DATABASE_URL: ${CONTAINER_DATABASE_URL:-postgresql://postgres:${POSTGRES_ADMIN_PASSWORD:-localdevpassword}@postgres:5432/thalven_db}
+      DATABASE_ADMIN_URL: ${DATABASE_ADMIN_URL:-postgresql://postgres:${POSTGRES_ADMIN_PASSWORD:-localdevpassword}@postgres:5432/thalven_db}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-local-demo-signing-secret-change-before-deployment}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       THALVEN_FORCE_LOCAL_EMBEDDINGS: ${THALVEN_FORCE_LOCAL_EMBEDDINGS:-false}

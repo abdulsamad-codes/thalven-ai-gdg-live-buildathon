@@ -67,3 +67,18 @@ def test_seeded_department_accounts_login_and_issue_signed_claims(tmp_path) -> N
         assert client.post("/api/auth/login", json={
             "email": "alex.eng@thalven.ai", "password": "wrong-password",
         }).status_code == 401
+
+
+def test_cookie_secure_setting_applies_to_login_and_logout(tmp_path) -> None:
+    settings = Settings(
+        app_env="test", database_url=f"sqlite:///{tmp_path / 'secure-cookie.db'}",
+        jwt_secret_key=SecretStr("secure-cookie-test-secret-0123456789"), cookie_secure=True,
+    )
+    with TestClient(create_demo_app(settings)) as client:
+        login = client.post("/api/auth/login", json={
+            "email": "alex.eng@thalven.ai", "password": "Password123!",
+        })
+        assert login.status_code == 200
+        assert "secure" in login.headers["set-cookie"].casefold()
+        logout = client.post("/api/auth/logout")
+        assert "secure" in logout.headers["set-cookie"].casefold()

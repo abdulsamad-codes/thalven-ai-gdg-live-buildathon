@@ -3,6 +3,15 @@
 
 CREATE EXTENSION IF NOT EXISTS vector;
 
+DO $$ BEGIN
+    CREATE ROLE thalven_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+    CREATE ROLE thalven_readonly NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+ALTER ROLE thalven_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+ALTER ROLE thalven_readonly NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+
 CREATE TABLE IF NOT EXISTS enterprise_documents (
     id BIGSERIAL PRIMARY KEY,
     tenant_id TEXT NOT NULL,
@@ -66,14 +75,14 @@ ALTER TABLE restricted_fraud_rules FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS tenant_document_isolation ON enterprise_documents;
 CREATE POLICY tenant_document_isolation ON enterprise_documents
     USING (
-        tenant_id = current_setting('app.current_tenant_id', true)
+        tenant_id = current_setting('app.current_tenant', true)
         AND clearance_level <= COALESCE(NULLIF(current_setting('app.user_clearance', true), ''), '0')::int
     );
 
 DROP POLICY IF EXISTS tenant_customer_isolation ON customer_records;
 CREATE POLICY tenant_customer_isolation ON customer_records
     USING (
-        tenant_id = current_setting('app.current_tenant_id', true)
+        tenant_id = current_setting('app.current_tenant', true)
         AND clearance_level <= COALESCE(NULLIF(current_setting('app.user_clearance', true), ''), '0')::int
         AND (
             current_setting('app.user_role', true) IN ('support', 'auditor', 'admin')
@@ -84,7 +93,7 @@ CREATE POLICY tenant_customer_isolation ON customer_records
 DROP POLICY IF EXISTS tenant_audit_isolation ON audit_prompt_logs;
 CREATE POLICY tenant_audit_isolation ON audit_prompt_logs
     USING (
-        tenant_id = current_setting('app.current_tenant_id', true)
+        tenant_id = current_setting('app.current_tenant', true)
         AND user_id = current_setting('app.current_user_id', true)
     );
 
@@ -92,9 +101,10 @@ CREATE POLICY tenant_audit_isolation ON audit_prompt_logs
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'thalven_readonly') THEN
-        CREATE ROLE thalven_readonly NOINHERIT LOGIN;
+        CREATE ROLE thalven_readonly NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
     END IF;
 END $$;
+ALTER ROLE thalven_readonly NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
 
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM thalven_readonly;
 GRANT SELECT ON enterprise_documents, customer_records TO thalven_readonly;

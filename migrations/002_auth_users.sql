@@ -9,4 +9,4 @@ CREATE TABLE IF NOT EXISTS users (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email);
-GRANT SELECT, INSERT, UPDATE, DELETE ON users TO thalvin_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON users TO thalven_app;

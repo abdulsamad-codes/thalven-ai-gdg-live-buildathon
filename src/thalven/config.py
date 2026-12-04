@@ -60,18 +60,20 @@ class ThalvenConfig:
     location: str = field(default_factory=lambda: os.getenv("GOOGLE_CLOUD_LOCATION", "us-central1"))
     model_armor_template: str = field(default_factory=lambda: os.getenv("MODEL_ARMOR_TEMPLATE_ID", ""))
     postgres_dsn: str = field(default_factory=lambda: os.getenv("POSTGRES_DSN", ""))
-    mcp_toolbox_url: str = field(default_factory=lambda: os.getenv("MCP_TOOLBOX_URL", "http://127.0.0.1:5000/mcp"))
+    mcp_toolbox_url: str = field(default_factory=lambda: os.getenv(
+        "MCP_BROKER_URL", os.getenv("MCP_TOOLBOX_URL", "http://127.0.0.1:5000/mcp")
+    ))
     mcp_bearer_token: str = field(default_factory=lambda: os.getenv("MCP_BEARER_TOKEN", ""))
 
     # Active model assignments
-    orchestrator_model: str = "gemini-3.8-flash"
+    orchestrator_model: str = field(default_factory=lambda: os.getenv("LLM_MODEL", "gemini-3.8-flash"))
     regex_model: str = "gemini-4-hydrogen"
-    router_model: str = "gemini-3.5-flash-lite"
+    router_model: str = field(default_factory=lambda: os.getenv("FAST_MODEL", "gemini-3.5-flash-lite"))
     live_voice_model: str = "gemini-3.8-live"
     live_thinking_voice_model: str = "gemini-3.8-live-extended-thinking"
     stt_model: str = "gemini-3.5-transcribe"
     tts_model: str = "gemini-3.8-flash-lite-tts"
-    embedding_model: str = "gemini-embedding-2"
+    embedding_model: str = field(default_factory=lambda: os.getenv("EMBEDDING_MODEL", "gemini-embedding-2"))
     max_output_tokens: int = 4096
 
     def __post_init__(self) -> None:

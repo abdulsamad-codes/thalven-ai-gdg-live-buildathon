@@ -24,7 +24,7 @@ def _or_tsquery_text(query_text: str) -> str:
 
 
 class PostgresRepository:
-    """Use a pooled-login member of thalvin_app; schema must be migrated separately."""
+    """Use a pooled-login member of thalven_app; schema must be migrated separately."""
 
     def __init__(self, database_url: str | None = None, *, connection: Any | None = None) -> None:
         if connection is not None:

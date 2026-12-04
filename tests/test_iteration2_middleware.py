@@ -148,6 +148,14 @@ def test_signed_identity_broker_uses_http_claims_and_exposes_no_identity_paramet
         "tenant-a", "eng-user", "Engineering",
     )
     assert response["results"][0]["department"] == "Engineering"
+
+    service_broker = IdentityAwareHandbookBroker(
+        FakeRepository(), FakeEmbedder(), "s" * 40, service_token="m" * 40,
+    )
+    denied = service_broker.search(f"Bearer {token}", "build pipelines", service_token="wrong")
+    assert denied["_diagnostics"]["abstain_reason"] == "invalid_broker_service_token"
+    allowed = service_broker.search(f"Bearer {token}", "build pipelines", service_token="m" * 40)
+    assert allowed["results"][0]["department"] == "Engineering"
     with pytest.raises(TokenError):
         broker.search(None, "build pipelines")
 

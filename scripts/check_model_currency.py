@@ -6,6 +6,9 @@ import re
 import sys
 from pathlib import Path
 
+SRC_DIR = Path(__file__).resolve().parents[1] / "src"
+sys.path.insert(0, str(SRC_DIR))
+
 from thalven.config import DEPRECATED_MODELS
 
 BANNED_ARG_PATTERN = re.compile(r"\b(temperature|top_p|top_k|task_type)\s*=")
@@ -24,7 +27,7 @@ def scan_directory_for_violations(root: Path) -> list[str]:
             if stripped.startswith("#"):
                 continue
             for model in DEPRECATED_MODELS:
-                if model in line:
+                if re.search(rf"(?<![\w-]){re.escape(model)}(?![\w-])", line):
                     violations.append(f"{py_file}:{line_no}: deprecated model '{model}'")
             match = BANNED_ARG_PATTERN.search(line)
             if match:
@@ -33,8 +36,7 @@ def scan_directory_for_violations(root: Path) -> list[str]:
 
 
 def main() -> int:
-    src_dir = Path(__file__).resolve().parents[1] / "src"
-    violations = scan_directory_for_violations(src_dir)
+    violations = scan_directory_for_violations(SRC_DIR)
     if violations:
         for v in violations:
             print(f"ERROR: {v}", file=sys.stderr)

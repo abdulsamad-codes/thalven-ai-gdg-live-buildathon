@@ -21,15 +21,25 @@ def test_live_gemini_embedding_and_guarded_department_rag() -> None:
 
     # Confirm the configured embedding model and output dimension are usable.
     client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=30_000))
-    embedding_probe = client.models.embed_content(
-        model=settings.embedding_model,
-        contents="GitLab Handbook engineering review workflow",
-        config={"output_dimensionality": settings.embedding_dim},
-    )
+    try:
+        embedding_probe = client.models.embed_content(
+            model=settings.embedding_model,
+            contents="GitLab Handbook engineering review workflow",
+            config={"output_dimensionality": settings.embedding_dim},
+        )
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.TimeoutException) as exc:
+        client.close()
+        pytest.skip(f"Gemini API is unreachable from this environment ({type(exc).__name__})")
     assert embedding_probe.embeddings
     assert len(embedding_probe.embeddings[0].values) == settings.embedding_dim
+    client.close()
 
     base_url = "http://127.0.0.1:8080"
+    try:
+        httpx.get(f"{base_url}/health", timeout=2.0).raise_for_status()
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.TimeoutException) as exc:
+        pytest.skip(f"Live Thalven service is unreachable ({type(exc).__name__})")
+
     with httpx.Client(base_url=base_url, timeout=45.0) as engineering:
         health = engineering.get("/health")
         assert health.status_code == 200 and health.json().get("status") == "ok"

@@ -8,7 +8,7 @@ sources:
     host: ${POSTGRES_HOST:127.0.0.1}
     port: ${POSTGRES_PORT:5432}
     database: ${POSTGRES_DB:thalven_db}
-    user: ${POSTGRES_USER:thalvin_readonly}
+    user: ${POSTGRES_USER:thalven_readonly}
     password: ${POSTGRES_PASSWORD}
 
 tools:

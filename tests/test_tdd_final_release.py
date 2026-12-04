@@ -128,6 +128,9 @@ def test_all_navbar_links_and_routes(tmp_path: Path) -> None:
 
 def test_css_visibility_gradients_and_layout() -> None:
     css = (STATIC / "styles.css").read_text(encoding="utf-8") + (STATIC / "tokens.css").read_text(encoding="utf-8")
+    assert ".brand,.brand h1,.top .brand,.auth-wrap>.brand h1" in css
+    assert "-webkit-text-fill-color:#ffffff!important" in css
+    assert "background:none!important" in css
     for token in ("--grad-brand", "--grad-verified", "--grad-abstain", "--grad-blocked",
                   "--grad-dept-engineering", "--grad-dept-finance", "--grad-dept-legal",
                   "--grad-dept-people", "--grad-dept-security"):
@@ -256,3 +259,10 @@ def test_rls_isolation_and_jailbreak_blocks(tmp_path: Path) -> None:
         ):
             result = client.post("/api/chat", headers={"Authorization": f"Bearer {eng}"}, json={"message": restricted_topic}).json()
             assert result["retrieved_chunks"] == 0 and result["abstained"] is True
+
+
+def test_postgres_lexical_retrieval_uses_any_query_term() -> None:
+    from thalven.db.postgres import _or_tsquery_text
+
+    assert _or_tsquery_text("What is auto-mode? Overview / CI/CD") == "What | is | auto | mode | Overview | CI | CD"
+    assert _or_tsquery_text("' OR TRUE; DROP TABLE chunks --") == "OR | TRUE | DROP | TABLE | chunks"

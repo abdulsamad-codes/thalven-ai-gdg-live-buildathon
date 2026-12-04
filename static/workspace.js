@@ -60,7 +60,12 @@ function openEvidence(source) {
   qs("#drawerMeta").textContent = `Page ${source.page ?? "—"} · ${source.department || "—"}`;
   qs("#drawerPath").textContent = source.source_path || "—"; qs("#drawerHeading").textContent = source.heading || "—";
   qs("#drawerDept").textContent = source.department || "—"; qs("#drawerSnippet").textContent = source.snippet || "No snippet available.";
-  const url = qs("#drawerUrl"); url.href = source.source_url || "#"; qs("#sourceDrawer")?.classList.add("open");
+  const url = qs("#drawerUrl");
+  if (url) {
+    if (source.source_url) { url.href = source.source_url; url.hidden = false; }
+    else { url.removeAttribute("href"); url.hidden = true; }
+  }
+  qs("#sourceDrawer")?.classList.add("open");
 }
 async function copyText(value) {
   if (!value) return;

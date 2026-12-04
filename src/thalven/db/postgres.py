@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from contextlib import contextmanager
 from typing import Any, Iterator, Sequence
 
@@ -14,6 +15,12 @@ from psycopg.types.json import Jsonb
 from thalven.auth.tokens import Identity, ROLE_CLASSIFICATIONS
 from thalven.db.session import tenant_transaction
 from thalven.schemas import ChunkRecord, DocumentRecord
+
+
+def _or_tsquery_text(query_text: str) -> str:
+    """Build a safe OR tsquery from natural-language terms."""
+    terms = re.findall(r"[\w]+", query_text, flags=re.UNICODE)
+    return " | ".join(terms)
 
 
 class PostgresRepository:
@@ -147,7 +154,7 @@ class PostgresRepository:
             AND %s=ANY(c.allowed_roles) AND %s=ANY(d.allowed_roles)
             AND c.classification=ANY(%s) AND d.classification=ANY(%s)"""
         sql_query = f"""WITH q AS (
-              SELECT %s::vector AS embedding, plainto_tsquery('english', %s) AS tsq
+              SELECT %s::vector AS embedding, to_tsquery('english', %s) AS tsq
             ), vector_ranked AS (
               SELECT c.id, ROW_NUMBER() OVER (ORDER BY c.embedding <=> q.embedding,c.id) AS rank
               FROM document_chunks c JOIN documents d ON d.id=c.document_id AND d.tenant_id=c.tenant_id
@@ -175,7 +182,7 @@ class PostgresRepository:
             ORDER BY fused.rrf_score DESC,c.id LIMIT %s"""
         auth_params: list[Any] = [identity.tenant_id, identity.tenant_id, identity.department, identity.department,
                                   identity.role, identity.role, allowed, allowed]
-        params = [vector, query_text, *auth_params, candidate_k, *auth_params, candidate_k, rrf_k,
+        params = [vector, _or_tsquery_text(query_text), *auth_params, candidate_k, *auth_params, candidate_k, rrf_k,
                   *auth_params, limit]
         with self._scoped_transaction(identity, readonly=True) as conn:
             rows = conn.execute(sql_query, params).fetchall()

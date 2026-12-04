@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="Thalven AI">
+  <rect x="2" y="2" width="44" height="44" rx="12" fill="#2563eb"/>
+  <path d="M12 15h24v5H26v15h-5V20h-9z" fill="#fff"/>
+  <circle cx="34" cy="33" r="3" fill="#67e8f9"/>
+</svg>

@@ -126,6 +126,35 @@ def test_responsive_breakpoints_and_message_content_rules_are_present() -> None:
     assert "vault-3d-stage" in styles
 
 
+def test_theme_and_brand_styles_remain_contrasted_in_both_modes() -> None:
+    styles = (STATIC / "styles.css").read_text(encoding="utf-8")
+    tokens = (STATIC / "tokens.css").read_text(encoding="utf-8")
+    assert '[data-theme="light"] .brand' in styles
+    assert '[data-theme="light"] h1' in styles
+    assert "-webkit-text-fill-color:#ffffff!important" in styles
+    assert "-webkit-text-fill-color:#0b1220!important" in styles
+    assert '[data-theme="light"] .card' in styles
+    assert '[data-theme="light"] input' in styles
+    assert '[data-theme="light"]' in tokens
+
+
+def test_shared_styles_have_valid_pseudo_content_and_theme_tokens() -> None:
+    css = "\n".join(path.read_text(encoding="utf-8") for path in STATIC.glob("*.css"))
+    assert 'content:";position' not in css
+    assert "--radius-pill:" in css
+    assert "--shadow-3d:" in css
+    assert (STATIC / "favicon.svg").is_file()
+
+
+def test_shared_browser_controls_handle_missing_optional_resources() -> None:
+    chrome = (STATIC / "app-chrome.js").read_text(encoding="utf-8")
+    workspace = (STATIC / "workspace.js").read_text(encoding="utf-8")
+    assert "const readPreference" in chrome and "const savePreference" in chrome
+    assert "createElement(\"link\")" not in chrome
+    assert 'source.source_url || "#"' not in workspace
+    assert 'url.removeAttribute("href")' in workspace
+
+
 def test_handbook_normalizer_removes_template_artifacts_and_keeps_readable_links() -> None:
     raw = ("---\ntitle: Frontmatter\n---\n<!-- comment -->\n# Heading {#anchor}\n"
            "{{< note >}}Keep this [link](/handbook/engineering/) text.{{< /note >}}\n"

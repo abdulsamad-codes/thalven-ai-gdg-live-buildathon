@@ -1,6 +1,4 @@
 (() => {
-  const fontLink = document.createElement("link"); fontLink.rel = "stylesheet"; fontLink.href = "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap&v=20261204"; document.head.append(fontLink);
-
   const links = [["/", "Overview"], ["/workspace", "AI Assistant"], ["/sources", "Knowledge Sources"], ["/analytics", "Analytics"], ["/settings", "Settings"], ["/security", "Security & Guardrails"], ["/architecture", "Architecture"]];
   const path = location.pathname;
   const active = path;
@@ -35,11 +33,13 @@
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); openPalette(); }
     if (event.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) { const input = document.querySelector("#question, #overviewQuestion"); if (input) { event.preventDefault(); input.focus(); } }
   });
-  const savedTheme = localStorage.getItem("thalven-theme"); if (savedTheme) document.documentElement.dataset.theme = savedTheme;
-  const savedScale = localStorage.getItem("thalven-font-scale"); if (savedScale) document.documentElement.dataset.fontScale = savedScale;
-  document.querySelectorAll("[data-theme-choice]").forEach((button) => button.addEventListener("click", () => { const theme = button.dataset.themeChoice; document.documentElement.dataset.theme = theme; localStorage.setItem("thalven-theme", theme); }));
-  document.querySelectorAll("[data-font-choice]").forEach((select) => { select.value = document.documentElement.dataset.fontScale || "default"; select.addEventListener("change", () => { document.documentElement.dataset.fontScale = select.value; localStorage.setItem("thalven-font-scale", select.value); }); });
-  document.querySelectorAll("[data-motion-choice]").forEach((select) => { select.value = localStorage.getItem("thalven-motion") || "subtle"; select.addEventListener("change", () => { document.documentElement.dataset.motion = select.value; localStorage.setItem("thalven-motion", select.value); }); });
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || localStorage.getItem("thalven-motion") === "off") document.documentElement.dataset.motion = "off";
+  const readPreference = (key) => { try { return localStorage.getItem(key); } catch (_) { return null; } };
+  const savePreference = (key, value) => { try { localStorage.setItem(key, value); } catch (_) { /* Keep controls usable when storage is disabled. */ } };
+  const savedTheme = readPreference("thalven-theme"); if (savedTheme === "dark" || savedTheme === "light") document.documentElement.dataset.theme = savedTheme;
+  const savedScale = readPreference("thalven-font-scale"); if (["compact", "default", "large"].includes(savedScale)) document.documentElement.dataset.fontScale = savedScale;
+  document.querySelectorAll("[data-theme-choice]").forEach((button) => button.addEventListener("click", () => { const theme = button.dataset.themeChoice; document.documentElement.dataset.theme = theme; savePreference("thalven-theme", theme); }));
+  document.querySelectorAll("[data-font-choice]").forEach((select) => { select.value = document.documentElement.dataset.fontScale || "default"; select.addEventListener("change", () => { document.documentElement.dataset.fontScale = select.value; savePreference("thalven-font-scale", select.value); }); });
+  document.querySelectorAll("[data-motion-choice]").forEach((select) => { select.value = readPreference("thalven-motion") || "subtle"; select.addEventListener("change", () => { document.documentElement.dataset.motion = select.value; savePreference("thalven-motion", select.value); }); });
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || readPreference("thalven-motion") === "off") document.documentElement.dataset.motion = "off";
   const core = document.querySelector(".spatial-core"); if (core) { let visible = true; const observer = new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; core.classList.toggle("paused", !visible); }); observer.observe(core); document.addEventListener("visibilitychange", () => core.classList.toggle("paused", document.hidden || !visible)); }
 })();

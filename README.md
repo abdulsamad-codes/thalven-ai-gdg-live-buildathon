@@ -166,3 +166,64 @@ to run `tests/test_postgres_rls.py`. The test creates and drops an isolated sche
 complete migration, makes the runtime role table owner, and verifies `FORCE ROW LEVEL SECURITY`
 plus hybrid retrieval across Engineering, Finance, and Legal rows. It skips only when the server
 cannot be reached; authentication, privilege, extension, or migration failures fail the test.
+
+## Prerequisites and configuration
+
+- Python 3.10 or newer.
+- Docker Desktop with Compose for the PostgreSQL/MCP live stack. SQLite-backed tests do not require Docker.
+- `GEMINI_API_KEY` is optional for local startup. Without it, embeddings use the deterministic local fallback and answer synthesis is extractive.
+- Copy `.env.example` to `.env` for local configuration. Never commit `.env`; replace the local signing/database passwords before exposing any service.
+
+| Variable | Purpose | Local default |
+| --- | --- | --- |
+| `APP_ENV` | Runtime mode | `development` |
+| `DATABASE_URL` | App database DSN | `sqlite:///./thalven.db` |
+| `DATABASE_ADMIN_URL` | Optional migration/admin DSN | empty |
+| `JWT_SECRET_KEY` | Signed session token secret | local placeholder; replace for deployment |
+| `GEMINI_API_KEY` | Optional Gemini embedding and synthesis access | empty |
+| `LLM_MODEL` | Synthesis model | `gemini-3.8-flash` |
+| `EMBEDDING_MODEL` / `EMBEDDING_DIM` | Embedding index model and dimensions | `gemini-embedding-2` / `768` |
+| `MCP_TOOLBOX_URL` | Signed read-only broker endpoint | `http://127.0.0.1:5000/mcp` |
+| `GCP_PROJECT_ID` / `GCP_REGION` | Optional Google Cloud settings | empty / `us-central1` |
+| `POSTGRES_ADMIN_PASSWORD` | Local Compose administrator password | `localdevpassword` |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` | MCP read-only database account | configure locally |
+
+The remaining optional settings for voice, local demo identity, Model Armor, telemetry,
+and local embedding-mode selection are listed in `.env.example`.
+
+## Main routes and API
+
+| Path | Purpose |
+| --- | --- |
+| `/login`, `/signup` | Signed-session authentication |
+| `/`, `/workspace` | Overview and authenticated assistant |
+| `/sources`, `/knowledge` | Department-scoped handbook sources |
+| `/security`, `/architecture`, `/analytics`, `/settings` | Security, architecture, telemetry, and browser preferences |
+| `GET /health` | Service health |
+| `/api/auth/*` | Signup, login, logout, and current profile |
+| `POST /api/chat`, `POST /api/voice/query` | Guarded text and browser-voice turns |
+| `GET /api/sources`, `GET /api/quick-prompts` | Authenticated department-scoped corpus data |
+| `/api/security/events`, `/api/security/audit`, `/api/security/redteam` | Security telemetry and guarded red-team probes |
+
+FastAPI's OpenAPI page is available at `/docs` when the server is running.
+
+## Project structure
+
+```text
+src/thalven/       FastAPI app, auth, RAG, storage, MCP, guardrails, and voice
+static/            HTML templates, styles, and browser JavaScript
+migrations/        PostgreSQL + pgvector and user-table migrations
+mcp/               Read-only Toolbox query definitions
+scripts/            Ingestion, launch, calibration, and verification commands
+tests/              Offline, auth, RLS, retrieval, UI-route, and live integration tests
+sample_docs/        Small local fixtures and the ignored Handbook checkout
+deploy/             Cloud Run service configuration
+```
+
+## Troubleshooting and current limits
+
+- If Compose does not start, verify Docker Desktop is running and port `5432` is free. The SQLite test suite remains usable without it.
+- If Gemini requests fail or quota is exhausted, confirm the index and query use the same recorded embedding mode; the launcher refreshes when the mode changes.
+- If browser authentication loops, check that the server and MCP broker share the same `JWT_SECRET_KEY`, and that PostgreSQL is healthy.
+- The enterprise workspace currently searches the GitLab Handbook corpus; it does not expose a user-upload page, conversation-history manager, password-reset flow, or organization-admin UI.
+- Screenshot-based browser automation is not configured in this Python-only repository. The route and template-hook tests run under pytest; visual screenshots still need a browser runner.

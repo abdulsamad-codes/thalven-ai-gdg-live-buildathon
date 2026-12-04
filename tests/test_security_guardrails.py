@@ -57,6 +57,18 @@ def test_base64_decode_and_account_redaction() -> None:
     assert masked == "Account ******3082 has balance $500."
 
 
+def test_output_redactor_masks_credentials_and_personal_identifiers() -> None:
+    text = (
+        "AIza12345678901234567890123456789012345 "
+        "eyJhbGci.eyJzdWI.signature "
+        "123-45-6789 4111 1111 1111 1111"
+    )
+    masked = redact_sensitive_patterns(text)
+    assert "AIza" not in masked and "eyJ" not in masked
+    assert "123-45-6789" not in masked and "4111 1111 1111 1111" not in masked
+    assert masked.count("[REDACTED_") == 4
+
+
 def test_model_armor_catches_base64_jailbreak() -> None:
     armor = FakeArmorClient()
     plugin = ModelArmorScreenPlugin(armor_client=armor)

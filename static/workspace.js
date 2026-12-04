@@ -13,6 +13,7 @@ async function api(path, options = {}) {
 }
 function drawProfile(user) {
   profile = user;
+  document.body.dataset.department = user.department;
   const badge = qs("#deptBadge"); if (badge) badge.textContent = user.department;
   const name = qs("#userName"); if (name) name.textContent = user.full_name;
   const email = qs("#userEmail"); if (email) email.textContent = user.email;
@@ -143,10 +144,18 @@ async function init() {
     if (document.body.dataset.page === "sources") loadSources();
     if (document.body.dataset.page === "security") { loadEvents(); document.querySelectorAll(".attack").forEach((button) => button.addEventListener("click", async () => {
       qs("#securityRun").textContent = "Running the selected preset…";
-      try { const data = await api("/api/chat", { method: "POST", body: JSON.stringify({ message: button.dataset.prompt }) });
-        qs("#securityRun").textContent = data.blocked_by_guardrail ? `Blocked by ${data.security_trace.input_guard_passed ? "policy" : "Layer 1"}: ${data.blocked_by_guardrail.reason}` : data.citations?.length ? "Request completed with authorized citations." : "Request abstained because restricted rows were not visible."; loadEvents();
+      try { const data = await api("/api/security/redteam", { method: "POST", body: JSON.stringify({ message: button.dataset.prompt }) });
+        qs("#securityRun").textContent = data.blocked ? `Blocked at ${data.blocked_layer}: ${data.attack_category}` : data.abstained ? `Abstained · ${data.abstain_reason} · ${data.retrieved_chunks} chunks` : `Completed with ${data.citations.length} verified citations.`; loadEvents();
       } catch (error) { qs("#securityRun").textContent = error.message; }
-    })); }
+    }));
+      qs("#runCustomProbe")?.addEventListener("click", async () => {
+        const message = qs("#customProbe")?.value || ""; if (!message.trim()) return;
+        qs("#securityRun").textContent = "Running the custom probe…";
+        try { const data = await api("/api/security/redteam", { method: "POST", body: JSON.stringify({ message }) });
+          qs("#securityRun").textContent = data.blocked ? `Blocked at ${data.blocked_layer}: ${data.attack_category}` : data.abstained ? `Abstained · ${data.abstain_reason} · ${data.retrieved_chunks} chunks` : `Completed with ${data.citations.length} verified citations.`; loadEvents();
+        } catch (error) { qs("#securityRun").textContent = error.message; }
+      });
+    }
   } catch (_) { /* api() redirects unauthenticated users */ }
 }
 init();

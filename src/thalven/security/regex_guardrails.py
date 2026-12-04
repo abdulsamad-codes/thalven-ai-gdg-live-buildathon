@@ -13,6 +13,10 @@ from typing import Any
 # Base64 run & 10-digit account masking rules
 BASE64_RUN = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_+/-]{8,}={0,2}(?![A-Za-z0-9_-])")
 ACCOUNT_NUMBER = re.compile(r"\b\d{6}(\d{4})\b")
+API_KEY = re.compile(r"\bAIza[0-9A-Za-z_-]{30,}\b")
+BEARER_JWT = re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b")
+SSN = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+PAYMENT_CARD = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
 
 # Deterministic patterns closing non-SQL injection classes (NoSQL, LDAP, XPath, SSTI, Path Traversal)
 # plus direct jailbreak & role-escalation heuristics (Layer 1)
@@ -64,7 +68,11 @@ def with_decoded_base64(text: str) -> str:
 
 
 def redact_sensitive_patterns(text: str) -> str:
-    """Mask 10-digit account numbers to ******3082 before LLM context or UI emission."""
+    """Mask common credentials and personal identifiers before UI or model emission."""
+    text = API_KEY.sub("[REDACTED_API_KEY]", text)
+    text = BEARER_JWT.sub("[REDACTED_TOKEN]", text)
+    text = SSN.sub("[REDACTED_SSN]", text)
+    text = PAYMENT_CARD.sub("[REDACTED_PAYMENT_CARD]", text)
     return ACCOUNT_NUMBER.sub(r"******\1", text)
 
 

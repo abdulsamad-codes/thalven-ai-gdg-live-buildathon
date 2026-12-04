@@ -1,95 +1,70 @@
-"""Opt-in Gemini smoke check using the active handbook embedding space."""
+"""Opt-in Gemini and live-server smoke checks for the current deterministic chat path."""
 
 from __future__ import annotations
 
-import asyncio
-from dataclasses import replace
-import os
 import re
-import time
-import uuid
 
+import httpx
 import pytest
 from google import genai
-from google.genai import errors
 from google.genai import types
 
-from thalven.agent import build_handbook_runner
-from thalven.auth.tokens import create_access_token
-from thalven.config import ThalvenConfig
 from thalven.settings import Settings
-from thalven.security.output_guard import verify_citations
 
 
 @pytest.mark.live_api
-def test_live_gemini_embedding_and_guarded_adk_grounding() -> None:
+def test_live_gemini_embedding_and_guarded_department_rag() -> None:
     settings = Settings()
     api_key = settings.gemini_api_key.get_secret_value().strip()
     if not api_key:
         pytest.skip("GEMINI_API_KEY is unset")
-    # ADK's Google GenAI model reads the key from the process environment. Settings
-    # loads .env without mutating os.environ, so bridge it only inside this opt-in test.
-    os.environ["GEMINI_API_KEY"] = api_key
 
+    # Confirm the configured embedding model and output dimension are usable.
     client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=30_000))
     embedding_probe = client.models.embed_content(
-        model="gemini-embedding-2", contents="GitLab Handbook engineering review workflow",
-        config={"output_dimensionality": 768},
+        model=settings.embedding_model,
+        contents="GitLab Handbook engineering review workflow",
+        config={"output_dimensionality": settings.embedding_dim},
     )
-    assert embedding_probe.embeddings and len(embedding_probe.embeddings[0].values) == 768
+    assert embedding_probe.embeddings
+    assert len(embedding_probe.embeddings[0].values) == settings.embedding_dim
 
-    secret = settings.jwt_secret_key.get_secret_value()
-    assert len(secret) >= 32
-    department = os.getenv("THALVEN_LIVE_DEPARTMENT", "Engineering")
-    user_id = f"live-api-{uuid.uuid4().hex[:10]}"
-    token = create_access_token(
-        tenant_id=os.getenv("THALVEN_LIVE_TENANT", "gitlab-handbook"),
-        user_id=user_id, role="employee", department=department,
-        secret=secret,
-    )
-    # Use the active high-volume flash-lite tier for a short smoke query.
-    runner_config = replace(ThalvenConfig(), orchestrator_model="gemini-3.5-flash-lite")
-    runner = build_handbook_runner(token, secret, config=runner_config)
+    base_url = "http://127.0.0.1:8080"
+    with httpx.Client(base_url=base_url, timeout=45.0) as engineering:
+        health = engineering.get("/health")
+        assert health.status_code == 200 and health.json().get("status") == "ok"
+        login = engineering.post("/api/auth/login", json={
+            "email": "alex.eng@thalven.ai", "password": "Password123!",
+        })
+        assert login.status_code == 200
+        assert engineering.get("/api/auth/me").json().get("department") == "Engineering"
 
-    async def invoke(prompt: str) -> tuple[str, set[str]]:
-        session_id = f"live-api-{uuid.uuid4().hex}"
-        await runner.session_service.create_session(
-            app_name="thalven_handbook", user_id=user_id, session_id=session_id,
-        )
-        events = []
-        async for event in runner.run_async(
-            user_id=user_id, session_id=session_id,
-            new_message=types.Content(role="user", parts=[types.Part(text=prompt)]),
-        ):
-            if not event.is_final_response():
-                continue
-            content = getattr(event, "content", None)
-            events.extend(part.text for part in getattr(content, "parts", []) or [] if getattr(part, "text", None))
-        session = await runner.session_service.get_session(
-            app_name="thalven_handbook", user_id=user_id, session_id=session_id,
-        )
-        authorized_ids = set((session.state if session else {}).get("thalven_authorized_chunk_ids", []))
-        return "\n".join(events), authorized_ids
+        prompt_data = engineering.get("/api/quick-prompts").json()
+        assert len(prompt_data.get("prompts", [])) >= 2
+        question = prompt_data["prompts"][0]["question"]
+        grounded = engineering.post("/api/chat", json={"message": question})
+        assert grounded.status_code == 200
+        answer = grounded.json()
+        assert answer["retrieved_chunks"] > 0
+        assert answer["abstained"] is False and answer["blocked"] is False
+        assert len(answer["answer"]) > 40
+        refs = re.findall(r"\[(S\d+)\]", answer["answer"])
+        assert refs and all(ref in {citation["reference"] for citation in answer["citations"]} for ref in refs)
+        assert answer["citations"] and all(item["department"] == "Engineering" for item in answer["citations"])
 
-    def invoke_with_transient_retry(prompt: str) -> tuple[str, set[str]]:
-        for attempt in range(3):
-            try:
-                return asyncio.run(invoke(prompt))
-            except errors.APIError as exc:
-                if getattr(exc, "code", None) not in {429, 503} or attempt == 2:
-                    raise
-                time.sleep(10 * (attempt + 1))
-        raise AssertionError("Gemini retry loop exhausted unexpectedly")
+        finance_question = "What is GitLab's expense reimbursement and corporate credit card policy?"
+        denied = engineering.post("/api/chat", json={"message": finance_question}).json()
+        assert denied["retrieved_chunks"] == 0
+        assert denied["abstained"] is True and denied["citations"] == []
 
-    grounded_query = os.getenv(
-        "THALVEN_LIVE_GROUNDED_QUERY", "What is the code review workflow in the Engineering handbook?",
-    )
-    grounded_answer, authorized_ids = invoke_with_transient_retry(grounded_query)
-    verified_answer, _ = verify_citations(grounded_answer, authorized_ids)
-    citations = re.findall(r"\[[^|\]]+\s*\|\s*p\.\s*\d+\s*\|\s*([^\]\s|]+)\]", verified_answer)
-    assert citations and all(chunk_id in authorized_ids for chunk_id in citations), grounded_answer
-
-    abstention, _ = invoke_with_transient_retry(
-        "What is the exact weather forecast on Mars for next Tuesday?"
-    )
-    assert "don't have enough information" in abstention.lower(), abstention
+    with httpx.Client(base_url=base_url, timeout=45.0) as finance:
+        login = finance.post("/api/auth/login", json={
+            "email": "sara.fin@thalven.ai", "password": "Password123!",
+        })
+        assert login.status_code == 200
+        grounded_finance = finance.post("/api/chat", json={"message": finance_question})
+        assert grounded_finance.status_code == 200
+        finance_answer = grounded_finance.json()
+        assert finance_answer["retrieved_chunks"] > 0 and finance_answer["abstained"] is False
+        assert finance_answer["citations"]
+        assert all(item["department"] == "Finance" for item in finance_answer["citations"])

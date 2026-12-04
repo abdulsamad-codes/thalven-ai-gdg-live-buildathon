@@ -58,17 +58,36 @@ def _settings() -> Settings:
     )
 
 
-def test_demo_text_and_voice_use_same_signed_runner_and_show_verified_sources() -> None:
-    runners: list[FakeRunner] = []
+def test_demo_text_and_voice_use_signed_department_retrieval_and_verified_sources(tmp_path: Any) -> None:
+    from thalven.db.sqlite import SQLiteRepository
+    from thalven.schemas import ChunkRecord, DocumentRecord
 
-    def factory(token: str, secret: str) -> FakeRunner:
-        assert secret == "a" * 40
-        assert token
-        runner = FakeRunner()
-        runners.append(runner)
-        return runner
+    db_url = f"sqlite:///{tmp_path / 'grounded-demo.db'}"
+    settings = _settings().model_copy(update={
+        "database_url": db_url, "database_admin_url": db_url, "gemini_api_key": SecretStr(""),
+    })
+    repository = SQLiteRepository(db_url)
+    for department, doc_id, title, content in (
+        ("Engineering", "engineering-doc", "Engineering Handbook", "Engineering teams review merge requests before merging changes."),
+        ("Finance", "finance-doc", "Finance Handbook", "Finance employees submit expense reimbursements with receipts."),
+    ):
+        document = DocumentRecord(
+            id=doc_id, tenant_id="tenant-a", title=title, source_type="gitlab_handbook",
+            department=department, classification="internal", allowed_roles=["employee", "admin"],
+            content_hash=doc_id, metadata={"source_path": f"content/handbook/{department.lower()}/index.md"},
+            created_by="test-ingestion",
+        )
+        chunk = ChunkRecord(
+            id=f"{doc_id}:0", document_id=doc_id, tenant_id="tenant-a", department=department,
+            chunk_index=0, section_heading="Workflow", page_number=1, content=content,
+            classification="internal", allowed_roles=["employee", "admin"],
+            embedding=[1.0] + [0.0] * 767,
+            metadata={"source_path": f"content/handbook/{department.lower()}/index.md"},
+        )
+        repository.insert_document(document, [chunk])
+    repository.close()
 
-    client = TestClient(create_demo_app(_settings(), factory))
+    client = TestClient(create_demo_app(settings, lambda *_: FakeRunner()))
     session = client.post("/api/auth/login", json={
         "email": "alex.eng@thalven.ai", "password": "Password123!",
     }).json()
@@ -77,17 +96,19 @@ def test_demo_text_and_voice_use_same_signed_runner_and_show_verified_sources() 
     voice_response = client.post("/api/voice/query", headers=headers, json={"transcript": "engineering reviews"})
 
     assert text_response.status_code == voice_response.status_code == 200
-    assert text_response.json()["citations"][0]["source_url"].endswith("engineering/")
+    assert text_response.json()["citations"][0]["source_path"].endswith("engineering/index.md")
+    assert "[S1]" in text_response.json()["answer"]
     assert text_response.json()["security_trace"]["channel"] == "text"
     assert voice_response.json()["security_trace"]["channel"] == "voice"
-    assert len(runners) == 1
     assert set(text_response.json()["timing"]) == {
         "auth_ms", "guardrail_in_ms", "rls_retrieval_ms", "llm_ms", "guardrail_out_ms", "total_ms",
     }
     assert text_response.json()["blocked_by_guardrail"] is None
-    assert text_response.json()["timing"]["llm_ms"] > 0
+    assert text_response.json()["timing"]["llm_ms"] >= 0
     assert text_response.json()["abstain_reason"] is None
     assert text_response.json()["retrieved_chunks_count"] == 1
+    assert text_response.json()["retrieved_chunks"] == 1
+    assert text_response.json()["synthesis_mode"] == "extractive_fallback"
     assert client.post("/api/chat", headers=headers, json={"message": "hi", "department": "Finance"}).status_code == 422
 
 
@@ -176,20 +197,39 @@ def test_quick_prompts_are_derived_from_signed_departments_ingested_chunks(tmp_p
     assert result["cross_department_test"]["department"] == "Finance"
 
 
-def test_adk_failure_is_returned_as_structured_abstention() -> None:
-    class FailedRunner(FakeRunner):
-        async def run_async(self, **kwargs: Any):
-            raise RuntimeError("private transport detail")
-            yield  # make this an async generator
+def test_cross_department_question_abstains_under_database_filter(tmp_path: Any) -> None:
+    from thalven.db.sqlite import SQLiteRepository
+    from thalven.schemas import ChunkRecord, DocumentRecord
 
-    client = TestClient(create_demo_app(_settings(), lambda *_: FailedRunner()))
+    db_url = f"sqlite:///{tmp_path / 'rls-demo.db'}"
+    settings = _settings().model_copy(update={
+        "database_url": db_url, "database_admin_url": db_url, "gemini_api_key": SecretStr(""),
+    })
+    repository = SQLiteRepository(db_url)
+    finance_doc = DocumentRecord(
+        id="finance-only", tenant_id="tenant-a", title="Finance Handbook", source_type="gitlab_handbook",
+        department="Finance", classification="internal", allowed_roles=["employee"], content_hash="finance-only",
+        metadata={}, created_by="test-ingestion",
+    )
+    finance_chunk = ChunkRecord(
+        id="finance-only:0", document_id=finance_doc.id, tenant_id="tenant-a", department="Finance",
+        chunk_index=0, section_heading="Expenses", page_number=1,
+        content="Finance employees submit expense reimbursement requests with receipts.", classification="internal",
+        allowed_roles=["employee"], embedding=[1.0] + [0.0] * 767,
+    )
+    repository.insert_document(finance_doc, [finance_chunk])
+    repository.close()
+    client = TestClient(create_demo_app(settings, lambda *_: FakeRunner()))
     token = client.post("/api/auth/login", json={
         "email": "alex.eng@thalven.ai", "password": "Password123!",
     }).json()["access_token"]
     response = client.post("/api/chat", headers={"Authorization": f"Bearer {token}"},
-                           json={"message": "engineering review process"})
+                           json={"message": "What is the Finance expense reimbursement policy?"})
     assert response.status_code == 200
-    assert response.json()["abstain_reason"] == "adk_execution_error"
+    assert response.json()["abstain_reason"] == "no_authorized_chunks_for_department"
+    assert response.json()["retrieved_chunks"] == 0
+    assert response.json()["abstained"] is True
+    assert response.json()["citations"] == []
     assert response.json()["timing"]["total_ms"] > 0
 
 
@@ -205,4 +245,3 @@ def test_demo_starts_when_cloud_model_armor_credentials_are_missing(monkeypatch:
     monkeypatch.setattr("thalven.demo.GoogleModelArmorAdapter", unavailable)
     app = create_demo_app(_settings(), lambda *_: FakeRunner())
     assert app.title == "Thalven AI Secured Handbook Demo"
-

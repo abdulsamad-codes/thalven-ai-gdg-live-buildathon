@@ -2,11 +2,11 @@ const departments = ["Engineering", "Finance", "Legal", "People", "Security"];
 const errorBox = document.getElementById("error");
 const form = document.getElementById("authForm");
 const accounts = [
-  ["Engineering", "Alex Morgan", "alex.eng@thalven.ai"],
-  ["Finance", "Sara Khan", "sara.fin@thalven.ai"],
-  ["Legal", "Omar Ali", "omar.legal@thalven.ai"],
-  ["People", "Maya Noor", "maya.people@thalven.ai"],
-  ["Security", "Zane Shah", "zane.sec@thalven.ai"],
+  ["Engineering", "Alex Engineering", "alex.eng@thalven.ai"],
+  ["Finance", "Sara Finance", "sara.fin@thalven.ai"],
+  ["Legal", "Omar Legal", "omar.legal@thalven.ai"],
+  ["People", "Maya People", "maya.people@thalven.ai"],
+  ["Security", "Zane Security", "zane.sec@thalven.ai"],
 ];
 
 function showError(message) { errorBox.textContent = message; errorBox.style.display = "block"; }

@@ -153,5 +153,5 @@ def test_postgres_rls_has_forced_department_policy_and_transaction_local_claim()
     for table in ("documents", "document_chunks"):
         assert f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY" in migration
         assert f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY" in migration
-    assert "department = current_setting('app.current_department', true)" in migration
+    assert "lower(trim(department)) = lower(trim(current_setting('app.current_department', true)))" in migration
     assert "SET LOCAL app.current_department" in session

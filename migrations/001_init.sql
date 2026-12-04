@@ -88,7 +88,7 @@ DROP POLICY IF EXISTS tenant_document_access ON documents;
 CREATE POLICY tenant_document_access ON documents FOR ALL
     USING (
         tenant_id = current_setting('app.current_tenant_id', true)
-        AND department = current_setting('app.current_department', true)
+        AND lower(trim(department)) = lower(trim(current_setting('app.current_department', true)))
         AND current_setting('app.current_role', true) = ANY(allowed_roles)
         AND CASE current_setting('app.current_role', true)
             WHEN 'employee' THEN classification IN ('public','internal')
@@ -99,7 +99,7 @@ CREATE POLICY tenant_document_access ON documents FOR ALL
     )
     WITH CHECK (
         tenant_id = current_setting('app.current_tenant_id', true)
-        AND department = current_setting('app.current_department', true)
+        AND lower(trim(department)) = lower(trim(current_setting('app.current_department', true)))
         AND current_setting('app.current_role', true) = ANY(allowed_roles)
         AND CASE current_setting('app.current_role', true)
             WHEN 'employee' THEN classification IN ('public','internal')
@@ -113,7 +113,7 @@ DROP POLICY IF EXISTS tenant_chunk_access ON document_chunks;
 CREATE POLICY tenant_chunk_access ON document_chunks FOR ALL
     USING (
         tenant_id = current_setting('app.current_tenant_id', true)
-        AND department = current_setting('app.current_department', true)
+        AND lower(trim(department)) = lower(trim(current_setting('app.current_department', true)))
         AND current_setting('app.current_role', true) = ANY(allowed_roles)
         AND CASE current_setting('app.current_role', true)
             WHEN 'employee' THEN classification IN ('public','internal')
@@ -123,11 +123,11 @@ CREATE POLICY tenant_chunk_access ON document_chunks FOR ALL
             ELSE false END
         AND EXISTS (SELECT 1 FROM documents d
                     WHERE d.id=document_chunks.document_id AND d.tenant_id=document_chunks.tenant_id
-                      AND d.department=document_chunks.department)
+                      AND lower(trim(d.department))=lower(trim(document_chunks.department)))
     )
     WITH CHECK (
         tenant_id = current_setting('app.current_tenant_id', true)
-        AND department = current_setting('app.current_department', true)
+        AND lower(trim(department)) = lower(trim(current_setting('app.current_department', true)))
         AND current_setting('app.current_role', true) = ANY(allowed_roles)
         AND CASE current_setting('app.current_role', true)
             WHEN 'employee' THEN classification IN ('public','internal')
@@ -137,7 +137,7 @@ CREATE POLICY tenant_chunk_access ON document_chunks FOR ALL
             ELSE false END
         AND EXISTS (SELECT 1 FROM documents d
                     WHERE d.id=document_chunks.document_id AND d.tenant_id=document_chunks.tenant_id
-                      AND d.department=document_chunks.department)
+                      AND lower(trim(d.department))=lower(trim(document_chunks.department)))
     );
 
 DROP POLICY IF EXISTS tenant_audit_access ON audit_logs;
@@ -146,20 +146,20 @@ DROP POLICY IF EXISTS tenant_audit_insert ON audit_logs;
 CREATE POLICY tenant_audit_read ON audit_logs FOR SELECT
     USING (
         tenant_id = current_setting('app.current_tenant_id', true)
-        AND department = current_setting('app.current_department', true)
+        AND lower(trim(department)) = lower(trim(current_setting('app.current_department', true)))
         AND current_setting('app.current_role', true) IN ('admin','auditor')
     );
 DROP POLICY IF EXISTS tenant_guardrail_event_read ON audit_logs;
 CREATE POLICY tenant_guardrail_event_read ON audit_logs FOR SELECT
     USING (
         tenant_id = current_setting('app.current_tenant_id', true)
-        AND department = current_setting('app.current_department', true)
+        AND lower(trim(department)) = lower(trim(current_setting('app.current_department', true)))
         AND action = 'guardrail_event'
     );
 CREATE POLICY tenant_audit_insert ON audit_logs FOR INSERT
     WITH CHECK (
         tenant_id = current_setting('app.current_tenant_id', true)
-        AND department = current_setting('app.current_department', true)
+        AND lower(trim(department)) = lower(trim(current_setting('app.current_department', true)))
         AND user_id = current_setting('app.current_user_id', true)
         AND role = current_setting('app.current_role', true)
     );

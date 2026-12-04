@@ -10,6 +10,7 @@ services:
       - "5432:5432"
     volumes:
       - ./migrations/001_init.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./migrations/002_auth_users.sql:/docker-entrypoint-initdb.d/02-auth-users.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d thalven_db"]
       interval: 5s
@@ -30,10 +31,17 @@ services:
       APP_ENV: demo
     ports:
       - "8080:8080"
+    volumes:
+      - ./src:/app/src:ro
+      - ./static:/app/static:ro
+      - ./migrations:/app/migrations:ro
+      - ./sample_docs/handbook-source:/app/sample_docs/handbook-source:ro
     command: ["uvicorn", "thalven.demo:app", "--host", "0.0.0.0", "--port", "8080"]
 
   mcp-broker:
     build: .
+    healthcheck:
+      disable: true
     depends_on:
       postgres:
         condition: service_healthy
@@ -42,5 +50,11 @@ services:
       DATABASE_ADMIN_URL: ${DATABASE_ADMIN_URL:-postgresql://postgres:localdevpassword@postgres:5432/thalven_db}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-local-demo-signing-secret-change-before-deployment}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      THALVEN_FORCE_LOCAL_EMBEDDINGS: ${THALVEN_FORCE_LOCAL_EMBEDDINGS:-false}
       APP_ENV: demo
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./src:/app/src:ro
+      - ./migrations:/app/migrations:ro
     command: ["python", "-m", "thalven.mcp.identity_broker"]

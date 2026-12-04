@@ -10,6 +10,9 @@ from __future__ import annotations
 
 import logging
 import re
+import json
+import time
+from html import escape
 from typing import Any, Protocol
 
 from thalven.security.regex_guardrails import (
@@ -20,6 +23,7 @@ from thalven.security.regex_guardrails import (
 )
 from thalven.auth.tokens import Identity
 from thalven.security.output_guard import verify_citations
+from thalven.security.context_guard import sanitize_chunk_text
 
 try:
     from google.adk.plugins import BasePlugin
@@ -278,6 +282,9 @@ class ModelArmorScreenPlugin(BasePlugin):
                 if text:
                     blocked, _, sanitized = self.screen_model_output(text)
                     part.text = sanitized
+                    if sanitized != text:
+                        state = getattr(callback_context, "state", {})
+                        state["thalven_pii_redactions"] = int(state.get("thalven_pii_redactions", 0)) + 1
                     if blocked:
                         return llm_response
         return llm_response
@@ -298,12 +305,33 @@ class GroundedOutputPlugin(BasePlugin):
 
     def __init__(self, name: str = "thalven_grounded_output") -> None:
         super().__init__(name=name)
-        self._citation_ids = re.compile(r"\[[^|\[\]]+\s*\|\s*p\.\d+\s*\|\s*([^\]\s|]+)\]")
+        self._citation_refs = re.compile(r"\[(S\d+)\]")
+        self._other_brackets = re.compile(r"\[(?!S\d+\])[^\]]*\]")
 
     async def before_run_callback(self, *, invocation_context: Any) -> Any:
         state = getattr(getattr(invocation_context, "session", None), "state", {})
         state["thalven_authorized_chunk_ids"] = []
         state["thalven_authorized_chunks"] = []
+        state["thalven_citation_refs"] = {}
+        state["thalven_retrieval_ms"] = 0.0
+        state["thalven_llm_ms"] = 0.0
+        state["thalven_guardrail_out_ms"] = 0.0
+        state["thalven_pii_redactions"] = 0
+        state["thalven_retrieved_chunks_count"] = 0
+        state["thalven_tool_call_count"] = 0
+        state["thalven_model_call_count"] = 0
+        state["thalven_embedding_mode"] = "unknown"
+        state["thalven_abstain_reason"] = None
+        state["thalven_tool_started_at"] = None
+        state["thalven_model_started_at"] = None
+        return None
+
+    async def before_tool_callback(
+        self, *, tool: Any, tool_args: dict[str, Any], tool_context: Any,
+    ) -> Any:
+        if getattr(tool, "name", str(tool)) == "search_handbook":
+            tool_context.state["thalven_tool_started_at"] = time.perf_counter()
+            tool_context.state["thalven_tool_call_count"] = int(tool_context.state.get("thalven_tool_call_count", 0)) + 1
         return None
 
     async def after_tool_callback(
@@ -311,45 +339,144 @@ class GroundedOutputPlugin(BasePlugin):
     ) -> Any:
         if getattr(tool, "name", str(tool)) != "search_handbook":
             return result
-        identifiers: set[str] = set()
-        chunks: dict[str, dict[str, Any]] = {}
+        state = getattr(tool_context, "state", {})
+        started = state.pop("thalven_tool_started_at", None)
+        if isinstance(started, (float, int)):
+            state["thalven_retrieval_ms"] = float(state.get("thalven_retrieval_ms", 0.0)) + (time.perf_counter() - started) * 1000
+        raw_chunks: list[dict[str, Any]] = []
+        diagnostics: dict[str, Any] = {}
 
         def collect(value: Any) -> None:
             if isinstance(value, dict):
+                if isinstance(value.get("_diagnostics"), dict):
+                    diagnostics.update(value["_diagnostics"])
                 chunk_id = value.get("chunk_id")
                 if isinstance(chunk_id, str):
-                    identifiers.add(chunk_id)
-                    chunks[chunk_id] = {
-                        key: value[key] for key in (
-                            "chunk_id", "title", "page_number", "source_path", "source_url", "department",
-                        ) if key in value
-                    }
+                    raw_chunks.append(value)
                 for nested in value.values():
                     collect(nested)
             elif isinstance(value, (list, tuple)):
                 for nested in value:
                     collect(nested)
+            else:
+                # ADK MCP callbacks may supply the MCP SDK CallToolResult wrapper
+                # instead of its structured dictionary. Unwrap only result payload
+                # fields; never introspect arbitrary tool internals.
+                for attribute in ("structured_content", "structuredContent", "data", "result"):
+                    nested = getattr(value, attribute, None)
+                    if nested is not None and nested is not value:
+                        collect(nested)
 
         collect(result)
-        state = getattr(tool_context, "state", {})
-        state["thalven_authorized_chunk_ids"] = sorted(identifiers)
-        state["thalven_authorized_chunks"] = [chunks[key] for key in sorted(chunks)]
-        return result
+        if diagnostics:
+            state["thalven_retrieval_diagnostics"] = diagnostics
+            state["thalven_embedding_mode"] = str(diagnostics.get("embedding_mode", "unknown"))
+            state["thalven_abstain_reason"] = diagnostics.get("abstain_reason")
+        # Fallback for MCP SDK wrappers whose payload isn't exposed as a dict.
+        if not raw_chunks:
+            for attribute in ("structured_content", "structuredContent", "data", "result"):
+                nested = getattr(result, attribute, None)
+                if isinstance(nested, str):
+                    try:
+                        nested = json.loads(nested)
+                    except json.JSONDecodeError:
+                        continue
+                if isinstance(nested, dict):
+                    collect(nested)
+                    if raw_chunks:
+                        break
+
+        refs: dict[str, dict[str, Any]] = state.setdefault("thalven_citation_refs", {})
+        safe_results: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for chunk in raw_chunks:
+            chunk_id = chunk.get("chunk_id")
+            if not isinstance(chunk_id, str) or chunk_id in seen:
+                continue
+            seen.add(chunk_id)
+            citation_ref = f"S{len(refs) + 1}"
+            metadata = {
+                "chunk_id": chunk_id,
+                "department": str(chunk.get("department", "")),
+                "source_path": str(chunk.get("source_path", "")),
+                "heading": str(chunk.get("section_heading", chunk.get("heading", ""))),
+                "url": str(chunk.get("source_url", chunk.get("url", ""))),
+                "title": str(chunk.get("title", "Handbook source")),
+                "page_number": int(chunk.get("page_number", chunk.get("page", 1)) or 1),
+            }
+            refs[citation_ref] = metadata
+            content, _ = sanitize_chunk_text(str(chunk.get("content", "")))
+            metadata["snippet"] = content[:1800]
+            safe_results.append({
+                "citation_ref": citation_ref,
+                "title": metadata["title"],
+                "section_heading": metadata["heading"],
+                "page_number": metadata["page_number"],
+                "department": metadata["department"],
+                "untrusted_context": (
+                    f'<retrieved_context trusted="false"><chunk id="{citation_ref}" '
+                    f'title="{escape(metadata["title"], quote=True)}" '
+                    f'page="{metadata["page_number"]}">{escape(content)}</chunk></retrieved_context>'
+                ),
+            })
+        state["thalven_authorized_chunks"] = list(refs.values())
+        state["thalven_authorized_chunk_ids"] = [item["chunk_id"] for item in refs.values()]
+        state["thalven_retrieved_chunks_count"] = int(state.get("thalven_retrieved_chunks_count", 0)) + len(safe_results)
+        if safe_results:
+            state["thalven_abstain_reason"] = None
+        elif not state.get("thalven_abstain_reason"):
+            state["thalven_abstain_reason"] = "retrieval_returned_zero_chunks"
+        return {"results": safe_results}
+
+    async def before_model_callback(self, *, callback_context: Any, llm_request: Any) -> Any:
+        callback_context.state["thalven_model_started_at"] = time.perf_counter()
+        callback_context.state["thalven_model_call_count"] = int(
+            callback_context.state.get("thalven_model_call_count", 0)
+        ) + 1
+        return None
 
     async def after_model_callback(self, *, callback_context: Any, llm_response: Any) -> Any:
         state = getattr(callback_context, "state", {})
-        authorized = set(state.get("thalven_authorized_chunk_ids", []))
+        started = state.pop("thalven_model_started_at", None)
+        if isinstance(started, (float, int)):
+            state["thalven_llm_ms"] = float(state.get("thalven_llm_ms", 0.0)) + (time.perf_counter() - started) * 1000
+        guard_started = time.perf_counter()
+        state = getattr(callback_context, "state", {})
+        reference_map: dict[str, dict[str, Any]] = state.get("thalven_citation_refs", {})
         content = getattr(llm_response, "content", None)
         if content is None:
+            state["thalven_abstain_reason"] = "model_returned_empty_response"
             return llm_response
         for part in getattr(content, "parts", None) or []:
             text = getattr(part, "text", None)
             if not text:
                 continue
-            verified, _ = verify_citations(text, authorized)
-            valid_citations = {match.group(1) for match in self._citation_ids.finditer(verified)} & authorized
-            if not valid_citations:
+            refs = self._citation_refs.findall(text)
+            invalid_brackets = self._other_brackets.search(text)
+            if not refs or invalid_brackets or any(ref not in reference_map for ref in refs):
                 part.text = "I don't have enough information in the authorized handbook sources to answer that."
+                state["thalven_abstain_reason"] = (
+                    "no_authorized_chunks_retrieved" if not reference_map
+                    else "model_cited_unknown_source" if any(ref not in reference_map for ref in refs)
+                    else "model_returned_no_citation"
+                )
             else:
-                part.text = verified
+                canonical: list[str] = []
+                for ref in dict.fromkeys(refs):
+                    row = reference_map[ref]
+                    canonical.append(
+                        f'[{row["title"]} | p.{row["page_number"]} | {row["chunk_id"]}]'
+                    )
+                resolved = self._citation_refs.sub(
+                    lambda match: canonical[list(dict.fromkeys(refs)).index(match.group(1))], text,
+                )
+                authorized = {row["chunk_id"] for row in reference_map.values()}
+                verified, rejected = verify_citations(resolved, authorized)
+                if rejected or not any(row["chunk_id"] in verified for row in reference_map.values()):
+                    part.text = "I don't have enough information in the authorized handbook sources to answer that."
+                    state["thalven_abstain_reason"] = "citation_validation_failed"
+                else:
+                    part.text = verified
+                    state["thalven_abstain_reason"] = None
+        state["thalven_guardrail_out_ms"] = float(state.get("thalven_guardrail_out_ms", 0.0)) + (time.perf_counter() - guard_started) * 1000
         return llm_response

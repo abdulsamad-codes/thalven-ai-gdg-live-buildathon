@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 from urllib.parse import quote
 
-from thalven.ingestion.chunking import chunk_pages
+from thalven.ingestion.chunking import TextChunk, chunk_pages
 from thalven.ingestion.embeddings import EmbeddingProvider
 from thalven.ingestion.parsers import parse_document
 from thalven.schemas import ChunkRecord, DocumentRecord
@@ -33,7 +34,7 @@ class HandbookFile:
 
 def discover_handbook_files(source: Path) -> dict[str, list[HandbookFile]]:
     """Find only Markdown under the five trusted department roots and PDFs under matching areas."""
-    root = source.resolve()
+    root = Path(source).resolve()
     if not root.is_dir():
         raise FileNotFoundError(f"Handbook source directory does not exist: {root}")
     selected: dict[str, list[HandbookFile]] = {department: [] for department in DEPARTMENT_PATHS}
@@ -43,18 +44,18 @@ def discover_handbook_files(source: Path) -> dict[str, list[HandbookFile]]:
         for relative_root in relative_roots:
             directory = root / Path(relative_root)
             if directory.is_dir():
-                files = [p.resolve() for p in directory.rglob("*.md") if p.is_file()]
+                files = list(_walk_files(directory, {".md"}))
                 classified_paths.update(files)
                 selected[department].extend(_record(root, department, p) for p in files)
     handbook_root = root / "content/handbook"
     if handbook_root.is_dir():
         selected["Unclassified"].extend(
-            _record(root, "Unclassified", p) for p in handbook_root.rglob("*.md")
-            if p.is_file() and p.resolve() not in classified_paths
+            _record(root, "Unclassified", p) for p in _walk_files(handbook_root, {".md"})
+            if p not in classified_paths
         )
     pdf_root = root / "static/pdfs"
     if pdf_root.is_dir():
-        for path in (p.resolve() for p in pdf_root.rglob("*.pdf") if p.is_file()):
+        for path in _walk_files(pdf_root, {".pdf"}):
             relative = path.relative_to(root).as_posix().casefold()
             department = "Legal" if relative.startswith("static/pdfs/legal/") else "Unclassified"
             selected[department].append(_record(root, department, path))
@@ -64,23 +65,74 @@ def discover_handbook_files(source: Path) -> dict[str, list[HandbookFile]]:
 
 
 def _record(root: Path, department: str, path: Path) -> HandbookFile:
-    relative = path.resolve().relative_to(root).as_posix()
-    return HandbookFile(path.resolve(), department, relative, HANDBOOK_URL + quote(relative, safe="/.-_"))
+    relative = path.relative_to(root).as_posix()
+    return HandbookFile(path, department, relative, HANDBOOK_URL + quote(relative, safe="/.-_"))
+
+
+def _walk_files(directory: Path, suffixes: set[str], *, limit: int | None = None) -> Iterable[Path]:
+    """Yield files in deterministic path order and stop once an optional cap is met."""
+    if not directory.is_dir() or limit == 0:
+        return
+    yielded = 0
+    try:
+        scan = os.scandir(directory)
+    except OSError:
+        return
+    with scan:
+        for entry in scan:
+            path = Path(entry.path)
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    remaining = None if limit is None else limit - yielded
+                    for child in _walk_files(path, suffixes, limit=remaining):
+                        yield child
+                        yielded += 1
+                        if limit is not None and yielded >= limit:
+                            return
+                elif entry.is_file(follow_symlinks=False) and path.suffix.casefold() in suffixes:
+                    yield path
+                    yielded += 1
+                    if limit is not None and yielded >= limit:
+                        return
+            except OSError:
+                continue
 
 
 def select_handbook_files(source: Path, *, limit: int = 50, full: bool = False) -> list[HandbookFile]:
     """Select up to limit Markdown files per department plus one representative PDF; --full selects all."""
     if limit < 1:
         raise ValueError("The per-department limit must be positive.")
-    groups = discover_handbook_files(source)
+    root = Path(source).resolve()
+    if not root.is_dir():
+        raise FileNotFoundError(f"Handbook source directory does not exist: {root}")
     picked: list[HandbookFile] = []
-    for department, files in groups.items():
-        if department == "Unclassified" and not full:
-            continue
-        markdown = [item for item in files if item.path.suffix.lower() == ".md"]
-        pdfs = [item for item in files if item.path.suffix.lower() == ".pdf"]
-        picked.extend(markdown if full or department == "Unclassified" else markdown[:limit])
-        picked.extend(pdfs if full else pdfs[:1])
+    classified_roots: list[str] = []
+    for department, relative_roots in DEPARTMENT_PATHS.items():
+        paths: list[Path] = []
+        for relative_root in relative_roots:
+            classified_roots.append(relative_root.rstrip("/") + "/")
+            remaining = None if full else max(limit - len(paths), 0)
+            paths.extend(_walk_files(root / relative_root, {".md"}, limit=remaining))
+            if not full and len(paths) >= limit:
+                break
+        picked.extend(_record(root, department, path) for path in paths)
+
+    if full:
+        handbook_root = root / "content/handbook"
+        for path in _walk_files(handbook_root, {".md"}):
+            relative = path.relative_to(root).as_posix()
+            if not any(relative.startswith(prefix) for prefix in classified_roots):
+                picked.append(_record(root, "Unclassified", path))
+
+    pdf_root = root / "static/pdfs"
+    if full:
+        pdfs = _walk_files(pdf_root, {".pdf"})
+    else:
+        pdfs = _walk_files(pdf_root / "legal", {".pdf"}, limit=1)
+    for path in pdfs:
+        relative = path.relative_to(root).as_posix()
+        department = "Legal" if relative.casefold().startswith("static/pdfs/legal/") else "Unclassified"
+        picked.append(_record(root, department, path))
     return picked
 
 
@@ -91,12 +143,45 @@ def ingest_handbook(
     *,
     limit: int = 50,
     full: bool = False,
+    refresh: bool = False,
     tenant_id: str = "gitlab-handbook",
     created_by: str = "handbook-ingestion",
 ) -> dict[str, int]:
     """Parse, structure-chunk, embed, and persist the selected public handbook corpus."""
     files = select_handbook_files(source, limit=limit, full=full)
+    if refresh:
+        delete_corpus = getattr(repository, "delete_handbook_documents", None)
+        if not callable(delete_corpus):
+            raise TypeError("Repository does not support safe Handbook corpus refresh.")
+        delete_corpus(tenant_id)
     total_chunks = 0
+    pending: list[tuple[DocumentRecord, list[TextChunk]]] = []
+    pending_chunk_count = 0
+
+    def flush_pending() -> None:
+        nonlocal total_chunks, pending_chunk_count
+        if not pending:
+            return
+        texts = [chunk.content for _, chunks in pending for chunk in chunks]
+        vectors = embedder.embed(texts)
+        if len(vectors) != len(texts):
+            raise ValueError("Embedding provider returned a different number of vectors than chunks.")
+        offset = 0
+        for document, chunks in pending:
+            metadata = document.metadata
+            records = [ChunkRecord(
+                id=f"{document.id}:{chunk.chunk_index}", document_id=document.id, tenant_id=document.tenant_id,
+                department=document.department, chunk_index=chunk.chunk_index,
+                section_heading=chunk.section_heading, page_number=chunk.page_number, content=chunk.content,
+                classification=document.classification, allowed_roles=document.allowed_roles,
+                embedding=vectors[offset + index], metadata=metadata,
+            ) for index, chunk in enumerate(chunks)]
+            offset += len(chunks)
+            repository.insert_document(document, records)
+            total_chunks += len(records)
+        pending.clear()
+        pending_chunk_count = 0
+
     for item in files:
         data = item.path.read_bytes()
         digest = hashlib.sha256(data).hexdigest()
@@ -107,7 +192,6 @@ def ingest_handbook(
         chunks = chunk_pages(pages)
         if not chunks:
             continue
-        vectors = embedder.embed([chunk.content for chunk in chunks])
         metadata = {"source_path": item.relative_path, "source_url": item.source_url,
                     "department": item.department, "corpus": "GitLab Handbook"}
         document = DocumentRecord(
@@ -116,14 +200,11 @@ def ingest_handbook(
             allowed_roles=["admin", "manager", "employee", "auditor"], content_hash=digest,
             metadata=metadata, created_by=created_by,
         )
-        records = [ChunkRecord(
-            id=f"{document_id}:{chunk.chunk_index}", document_id=document_id, tenant_id=tenant_id,
-            department=item.department, chunk_index=chunk.chunk_index, section_heading=chunk.section_heading,
-            page_number=chunk.page_number, content=chunk.content, classification="internal",
-            allowed_roles=["admin", "manager", "employee", "auditor"], embedding=vector, metadata=metadata,
-        ) for chunk, vector in zip(chunks, vectors, strict=True)]
-        repository.insert_document(document, records)
-        total_chunks += len(records)
+        pending.append((document, chunks))
+        pending_chunk_count += len(chunks)
+        if pending_chunk_count >= 64:
+            flush_pending()
+    flush_pending()
     return {"files_selected": len(files), "chunks_indexed": total_chunks,
             "departments": len(DEPARTMENT_PATHS), "full_corpus": int(full)}
 

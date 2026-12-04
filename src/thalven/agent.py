@@ -51,8 +51,8 @@ def build_mcp_toolset(config: ThalvenConfig) -> Any:
         connection_params=StreamableHTTPConnectionParams(
             url=config.mcp_toolbox_url,
             headers=headers,
-            timeout=30.0,
-            sse_read_timeout=300.0,
+            timeout=8.0,
+            sse_read_timeout=10.0,
         ),
         tool_filter=ALLOWED_MCP_TOOLS,
     )
@@ -137,15 +137,17 @@ def build_handbook_runner(
 
     handbook_toolset = McpToolset(
         connection_params=StreamableHTTPConnectionParams(url=cfg.mcp_toolbox_url, headers=headers,
-                                                         timeout=30.0, sse_read_timeout=300.0),
+                                                         timeout=8.0, sse_read_timeout=10.0),
         tool_filter=HANDBOOK_MCP_TOOLS,
     )
     agent = LlmAgent(
-        name="thalven_handbook_assistant", model=cfg.orchestrator_model,
+        name="thalven_handbook_assistant", model=cfg.router_model,
         description="Answers questions from department-authorized GitLab Handbook sources.",
         instruction=(
             "Use search_handbook for handbook questions. Answer only from returned passages. "
-            "Attach each factual claim to its returned source_url, source_path, heading, page and chunk_id. "
+            "Each passage has a turn-local citation_ref such as S1 or S2. For each factual claim, "
+            "cite only that exact reference in square brackets, for example [S1]. Never emit chunk IDs, "
+            "source paths, URLs, or any other citation format. Never invent or alter an S reference. "
             "If retrieval yields no relevant evidence, say you do not have enough information and abstain. "
             "Never infer or override the caller's department."
         ),

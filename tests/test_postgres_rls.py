@@ -11,7 +11,7 @@ import pytest
 from pgvector import Vector
 from pgvector.psycopg import register_vector
 
-from thalven.auth.tokens import Identity
+from thalven.auth.tokens import Identity, create_access_token, decode_access_token
 from thalven.db.postgres import PostgresRepository
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,6 +43,7 @@ def test_live_postgres_department_rls_and_hybrid_retrieval() -> None:
         connection.execute(psycopg.sql.SQL("CREATE SCHEMA {}").format(psycopg.sql.Identifier(schema)))
         connection.execute(psycopg.sql.SQL("SET search_path TO {}, public").format(psycopg.sql.Identifier(schema)))
         connection.execute(MIGRATION.read_text(encoding="utf-8"), prepare=False)
+        register_vector(connection)
         connection.execute(psycopg.sql.SQL("GRANT USAGE ON SCHEMA {} TO thalvin_app, thalvin_readonly").format(
             psycopg.sql.Identifier(schema)
         ))
@@ -75,15 +76,27 @@ def test_live_postgres_department_rls_and_hybrid_retrieval() -> None:
             connection.execute(psycopg.sql.SQL("ALTER TABLE {} OWNER TO thalvin_app").format(
                 psycopg.sql.Identifier(table)
             ))
-        register_vector(connection)
         repository = PostgresRepository(connection=connection)
-        engineering = Identity("test-tenant", "eng-user", "employee", "i2", "Engineering")
+        signing_secret = "postgres-test-auth-secret-for-users-0123456789"
+        engineering = decode_access_token(create_access_token(
+            tenant_id="test-tenant", user_id="eng-user", role="employee", department="Engineering",
+            secret=signing_secret,
+        ), signing_secret)
         results = repository.hybrid_search(
             engineering, "Engineering repository build pipeline", [1.0] + [0.0] * 767,
         )
         assert results, "authorized engineering evidence should be retrieved"
         assert {row["department"] for row in results} == {"Engineering"}
         assert not {"Finance", "Legal"}.intersection(row["department"] for row in results)
+
+        finance = decode_access_token(create_access_token(
+            tenant_id="test-tenant", user_id="finance-user", role="employee", department="Finance",
+            secret=signing_secret,
+        ), signing_secret)
+        finance_results = repository.hybrid_search(
+            finance, "Finance repository build pipeline", [0.0, 1.0] + [0.0] * 766,
+        )
+        assert finance_results and {row["department"] for row in finance_results} == {"Finance"}
 
         # Prove transaction-local department claims isolate each identity and do not stick.
         for department in departments:

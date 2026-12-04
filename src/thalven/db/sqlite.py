@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 from threading import RLock
 from typing import Any
@@ -75,6 +76,9 @@ class SQLiteRepository:
                     metadata_json TEXT NOT NULL, created_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_audit_tenant_time ON audit_logs(tenant_id, created_at DESC);
+                CREATE TABLE IF NOT EXISTS thalven_metadata (
+                    key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
                 """
             )
 
@@ -131,6 +135,29 @@ class SQLiteRepository:
             )
             return cur.rowcount == 1
 
+    def delete_handbook_documents(self, tenant_id: str) -> int:
+        """Remove this tenant's indexed Handbook corpus; chunk FTS rows cascade via triggers."""
+        with self._lock, self._conn:
+            cursor = self._conn.execute(
+                "DELETE FROM documents WHERE tenant_id=? AND source_type='gitlab_handbook'", (tenant_id,)
+            )
+            return cursor.rowcount
+
+    def get_embedding_mode(self) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT value FROM thalven_metadata WHERE key='handbook_embedding_mode'"
+            ).fetchone()
+        return str(row[0]) if row else None
+
+    def set_embedding_mode(self, mode: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO thalven_metadata(key,value,updated_at) VALUES('handbook_embedding_mode',?,CURRENT_TIMESTAMP) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP",
+                (mode,),
+            )
+
     def query_authorized_chunks(self, query: str, identity: Identity, limit: int = 10) -> list[dict[str, Any]]:
         allowed_classes = sorted(ROLE_CLASSIFICATIONS[identity.role])
         terms = list(dict.fromkeys(re.findall(r"[\w-]+", query, flags=re.UNICODE)))[:12]
@@ -177,6 +204,36 @@ class SQLiteRepository:
                  "embedding": json.loads(row["embedding_json"]), "metadata": json.loads(row["metadata_json"])}
                 for row in rows]
 
+    def quick_prompt_sources(self, identity: Identity, limit: int = 3) -> list[dict[str, str]]:
+        """Return a few authorized heading/title pairs for evidence-based quick prompts."""
+        allowed_classes = sorted(ROLE_CLASSIFICATIONS[identity.role])
+        class_marks = ",".join("?" for _ in allowed_classes)
+        sql = f"""SELECT c.section_heading,d.title,d.metadata_json,c.metadata_json
+                  FROM document_chunks c JOIN documents d ON d.id=c.document_id
+                  WHERE c.tenant_id=? AND d.tenant_id=? AND c.department=? AND d.department=?
+                    AND EXISTS (SELECT 1 FROM json_each(c.allowed_roles_json) r WHERE r.value=?)
+                    AND EXISTS (SELECT 1 FROM json_each(d.allowed_roles_json) r WHERE r.value=?)
+                    AND c.classification IN ({class_marks}) AND d.classification IN ({class_marks})
+                  GROUP BY c.section_heading,d.title,d.metadata_json
+                  ORDER BY d.title,c.section_heading LIMIT ?"""
+        params = [identity.tenant_id, identity.tenant_id, identity.department, identity.department,
+                  identity.role, identity.role, *allowed_classes, *allowed_classes, min(max(limit, 1), 100)]
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        result: list[dict[str, str]] = []
+        seen: set[tuple[str, str]] = set()
+        for row in rows:
+            document_metadata = json.loads(row[2])
+            chunk_metadata = json.loads(row[3])
+            heading, title = str(row[0] or ""), str(row[1] or "Handbook section")
+            key = (heading, title)
+            if key in seen:
+                continue
+            seen.add(key)
+            result.append({"heading": heading, "title": title,
+                           "source_path": str(chunk_metadata.get("source_path", document_metadata.get("source_path", "")))})
+        return result
+
     def find_document_by_hash(self, tenant_id: str, content_hash: str, department: str | None = None) -> dict[str, Any] | None:
         department_clause = " AND department=?" if department is not None else ""
         params = (tenant_id, content_hash, department) if department is not None else (tenant_id, content_hash)
@@ -192,17 +249,40 @@ class SQLiteRepository:
     ) -> list[dict[str, Any]]:
         allowed_classes = sorted(ROLE_CLASSIFICATIONS[identity.role])
         marks = ",".join("?" for _ in allowed_classes)
-        sql = f"""SELECT id,tenant_id,title,source_type,classification,allowed_roles_json,created_at
+        sql = f"""SELECT id,tenant_id,title,department,source_type,classification,allowed_roles_json,
+                         metadata_json,created_at,
+                         (SELECT count(*) FROM document_chunks c WHERE c.document_id=documents.id) AS chunk_count
                   FROM documents WHERE tenant_id=?
+                    AND department=?
                     AND EXISTS (SELECT 1 FROM json_each(allowed_roles_json) r WHERE r.value=?)
                     AND classification IN ({marks})
                     AND (? IS NULL OR source_type=?)
                   ORDER BY created_at DESC LIMIT ?"""
-        args = [identity.tenant_id, identity.role, *allowed_classes, source_type, source_type,
+        args = [identity.tenant_id, identity.department, identity.role, *allowed_classes, source_type, source_type,
                 min(max(limit, 1), 500)]
         with self._lock:
             rows = self._conn.execute(sql, args).fetchall()
-        return [{**dict(row), "allowed_roles": json.loads(row["allowed_roles_json"])} for row in rows]
+        return [{**dict(row), "metadata": json.loads(row["metadata_json"]),
+                 "allowed_roles": json.loads(row["allowed_roles_json"])} for row in rows]
+
+    def list_guardrail_events(self, identity: Identity, limit: int = 50) -> list[dict[str, Any]]:
+        """Return only sanitized guardrail events matching this signed user department."""
+        with self._lock:
+            rows = self._conn.execute(
+                """SELECT decision,guardrail_layer,created_at FROM audit_logs
+                   WHERE tenant_id=? AND action='guardrail_event'
+                     AND json_extract(metadata_json,'$.department')=?
+                   ORDER BY created_at DESC LIMIT ?""",
+                (identity.tenant_id, identity.department, min(max(limit, 1), 100)),
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["event"] = item.pop("decision")
+            item["layer"] = item.pop("guardrail_layer")
+            item["occurred_at"] = int(datetime.fromisoformat(item.pop("created_at")).timestamp())
+            result.append(item)
+        return result
 
     def write_audit_log(self, entry: AuditLogEntry) -> None:
         with self._lock, self._conn:

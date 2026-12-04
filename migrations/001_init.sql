@@ -149,6 +149,13 @@ CREATE POLICY tenant_audit_read ON audit_logs FOR SELECT
         AND department = current_setting('app.current_department', true)
         AND current_setting('app.current_role', true) IN ('admin','auditor')
     );
+DROP POLICY IF EXISTS tenant_guardrail_event_read ON audit_logs;
+CREATE POLICY tenant_guardrail_event_read ON audit_logs FOR SELECT
+    USING (
+        tenant_id = current_setting('app.current_tenant_id', true)
+        AND department = current_setting('app.current_department', true)
+        AND action = 'guardrail_event'
+    );
 CREATE POLICY tenant_audit_insert ON audit_logs FOR INSERT
     WITH CHECK (
         tenant_id = current_setting('app.current_tenant_id', true)
@@ -157,8 +164,27 @@ CREATE POLICY tenant_audit_insert ON audit_logs FOR INSERT
         AND role = current_setting('app.current_role', true)
     );
 
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    full_name TEXT NOT NULL CHECK (char_length(full_name) BETWEEN 1 AND 120),
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    department TEXT NOT NULL CHECK (department IN ('Engineering','Finance','Legal','People','Security')),
+    role TEXT NOT NULL DEFAULT 'employee' CHECK (role IN ('employee','manager','admin','auditor')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email);
+
+CREATE TABLE IF NOT EXISTS thalven_metadata (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 GRANT USAGE ON SCHEMA public TO thalvin_app, thalvin_readonly;
 GRANT SELECT, INSERT, UPDATE, DELETE ON tenants, documents, document_chunks, audit_logs TO thalvin_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON users TO thalvin_app;
+GRANT SELECT, INSERT, UPDATE ON thalven_metadata TO thalvin_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO thalvin_app;
 GRANT SELECT ON documents, document_chunks TO thalvin_readonly;
 GRANT SELECT ON documents, document_chunks TO thalvin_app;

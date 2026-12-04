@@ -1,0 +1,52 @@
+const departments = ["Engineering", "Finance", "Legal", "People", "Security"];
+const errorBox = document.getElementById("error");
+const form = document.getElementById("authForm");
+const accounts = [
+  ["Engineering", "Alex Morgan", "alex.eng@thalven.ai"],
+  ["Finance", "Sara Khan", "sara.fin@thalven.ai"],
+  ["Legal", "Omar Ali", "omar.legal@thalven.ai"],
+  ["People", "Maya Noor", "maya.people@thalven.ai"],
+  ["Security", "Zane Shah", "zane.sec@thalven.ai"],
+];
+
+function showError(message) { errorBox.textContent = message; errorBox.style.display = "block"; }
+async function requestJson(path, body) {
+  const response = await fetch(path, { method: "POST", credentials: "include",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.detail || "The request could not be completed.");
+  return data;
+}
+if (document.getElementById("demoAccounts")) {
+  const root = document.getElementById("demoAccounts");
+  for (const [department, name, email] of accounts) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.innerHTML = `${department}<small>${name}</small>`;
+    button.addEventListener("click", async () => {
+      try { await requestJson("/api/auth/login", { email, password: "Password123!" }); location.assign("/workspace"); }
+      catch (error) { showError(error.message); }
+    });
+    root.append(button);
+  }
+}
+if (form) form.addEventListener("submit", async (event) => {
+  event.preventDefault(); errorBox.style.display = "none";
+  const values = Object.fromEntries(new FormData(form).entries());
+  const path = form.dataset.mode === "signup" ? "/api/auth/signup" : "/api/auth/login";
+  try { await requestJson(path, values); location.assign("/workspace"); }
+  catch (error) { showError(error.message); }
+});
+const departmentSelect = document.getElementById("department");
+function refreshPermissionPreview() {
+  const department = departmentSelect?.value;
+  const preview = document.getElementById("permissionPreview");
+  if (!preview || !department) return;
+  preview.replaceChildren();
+  const strong = document.createElement("strong"); strong.textContent = `Employee access · ${department}`;
+  const unlocked = document.createElement("p"); unlocked.textContent = `Unlocked GitLab Handbook corpus: ${department}`;
+  const locked = document.createElement("p"); locked.textContent = `Blocked by PostgreSQL RLS: ${departments.filter((item) => item !== department).join(", ")}`;
+  preview.append(strong, unlocked, locked);
+}
+departmentSelect?.addEventListener("change", refreshPermissionPreview); refreshPermissionPreview();
+fetch("/api/auth/me", { credentials: "include" }).then((response) => { if (response.ok) location.replace("/workspace"); }).catch(() => {});

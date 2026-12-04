@@ -11,6 +11,8 @@ RUN useradd --create-home --shell /bin/bash thalven
 
 COPY pyproject.toml ./
 COPY src ./src
+COPY scripts ./scripts
+COPY migrations ./migrations
 COPY static ./static
 
 RUN pip install --no-cache-dir --upgrade pip \

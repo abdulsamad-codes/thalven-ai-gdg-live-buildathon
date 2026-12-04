@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import os
+import logging
+import time
 from typing import Any
 
 from thalven.auth.tokens import Identity, TokenError, decode_access_token
 from thalven.db.postgres import PostgresRepository
-from thalven.ingestion.embeddings import EmbeddingProvider
+from thalven.ingestion.embeddings import EmbeddingProvider, EmbeddingQuotaExceeded
+
+logger = logging.getLogger(__name__)
 
 
 class IdentityAwareHandbookBroker:
@@ -28,12 +33,45 @@ class IdentityAwareHandbookBroker:
     def search(self, authorization: str | None, query_text: str) -> dict[str, Any]:
         """Embed and search within claims recovered from the signed bearer token."""
         if not query_text.strip() or len(query_text) > 12000:
-            return {"results": []}
+            return {"results": [], "_diagnostics": {"abstain_reason": "invalid_or_empty_query"}}
         identity = self.identity_from_authorization(authorization)
-        vectors = self.embedder.embed([query_text])
+        started = time.perf_counter()
+        embed_started = time.perf_counter()
+        try:
+            vectors = self.embedder.embed([query_text])
+        except EmbeddingQuotaExceeded:
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            return {"results": [], "_diagnostics": {
+                "retrieval_ms": elapsed_ms, "embedding_ms": elapsed_ms, "postgres_ms": 0.0,
+                "embedding_mode": "local", "abstain_reason": "embedding_quota_fallback_failed",
+            }}
+        except Exception as exc:
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            logger.warning("MCP handbook embedding failed (%s)", type(exc).__name__)
+            return {"results": [], "_diagnostics": {
+                "retrieval_ms": elapsed_ms, "embedding_ms": elapsed_ms, "postgres_ms": 0.0,
+                "embedding_mode": self._embedding_mode(), "abstain_reason": "query_embedding_error",
+            }}
+        embedding_ms = (time.perf_counter() - embed_started) * 1000
         if len(vectors) != 1 or len(vectors[0]) != self.embedder.dimension:
-            raise ValueError("Embedding provider returned an invalid query vector.")
-        rows = self.repository.hybrid_search(identity, query_text, vectors[0], limit=5)
+            logger.error("MCP handbook embedding returned an invalid vector shape")
+            return {"results": [], "_diagnostics": {
+                "retrieval_ms": (time.perf_counter() - started) * 1000, "embedding_ms": embedding_ms,
+                "postgres_ms": 0.0, "embedding_mode": self._embedding_mode(),
+                "abstain_reason": "invalid_query_embedding",
+            }}
+        postgres_started = time.perf_counter()
+        try:
+            rows = self.repository.hybrid_search(identity, query_text, vectors[0], limit=5)
+        except Exception as exc:
+            postgres_ms = (time.perf_counter() - postgres_started) * 1000
+            logger.warning("MCP handbook PostgreSQL/RLS search failed (%s)", type(exc).__name__)
+            return {"results": [], "_diagnostics": {
+                "retrieval_ms": (time.perf_counter() - started) * 1000, "embedding_ms": embedding_ms,
+                "postgres_ms": postgres_ms, "embedding_mode": self._embedding_mode(),
+                "abstain_reason": "postgresql_retrieval_error",
+            }}
+        postgres_ms = (time.perf_counter() - postgres_started) * 1000
         results = []
         for row in rows:
             results.append({
@@ -43,7 +81,24 @@ class IdentityAwareHandbookBroker:
                 "source_path": row["source_path"], "source_url": row["source_url"],
                 "rrf_score": float(row["rrf_score"]),
             })
-        return {"results": results}
+        return {"results": results, "_diagnostics": {
+            "retrieval_ms": (time.perf_counter() - started) * 1000, "embedding_ms": embedding_ms,
+            "postgres_ms": postgres_ms, "embedding_mode": self._embedding_mode(),
+            "retrieved_chunks_count": len(results),
+            "abstain_reason": "retrieval_returned_zero_chunks" if not results else None,
+        }}
+
+    def _embedding_mode(self) -> str:
+        if getattr(self.embedder, "used_local_fallback", False) or self.embedder.__class__.__name__ == "OfflineHashEmbedder":
+            return "local"
+        return "gemini"
+
+    def close(self) -> None:
+        """Release persistent database and embedding HTTP clients at process shutdown."""
+        self.repository.close()
+        close = getattr(self.embedder, "close", None)
+        if callable(close):
+            close()
 
     def create_server(self) -> Any:
         """Create an MCP streamable-HTTP server with a single fixed, read-only search tool."""
@@ -76,10 +131,22 @@ def build_identity_aware_handbook_broker(
     """Use Gemini embeddings when configured and deterministic local vectors otherwise."""
     from thalven.ingestion.embeddings import GeminiEmbeddingProvider, OfflineHashEmbedder
 
+    force_local_embeddings = os.getenv("THALVEN_FORCE_LOCAL_EMBEDDINGS", "").casefold() in {"1", "true", "yes"}
+    # The persisted index marker is authoritative. This prevents a stale Compose
+    # environment from querying a local-vector index with live Gemini embeddings.
+    if not force_local_embeddings and database_url.startswith(("postgresql://", "postgres://")):
+        probe = PostgresRepository(database_url)
+        try:
+            force_local_embeddings = probe.get_embedding_mode() == "offline-hash:768"
+        except Exception as exc:
+            logger.warning("Could not read handbook embedding mode at broker startup (%s)", type(exc).__name__)
+        finally:
+            probe.close()
     embedder: EmbeddingProvider = (
         GeminiEmbeddingProvider(gemini_api_key, embedding_model, embedding_dimension)
-        if gemini_api_key else OfflineHashEmbedder(embedding_dimension)
+        if gemini_api_key and not force_local_embeddings else OfflineHashEmbedder(embedding_dimension)
     )
+    logger.info("MCP broker embedding mode: %s", "local" if force_local_embeddings or not gemini_api_key else "gemini")
     return IdentityAwareHandbookBroker(PostgresRepository(database_url), embedder, token_secret)
 
 
@@ -96,7 +163,10 @@ def main() -> None:
         embedding_model=settings.embedding_model, embedding_dimension=settings.embedding_dim,
     )
     server = broker.create_server()
-    asyncio.run(server.run_streamable_http_async(host="0.0.0.0", port=5000, stateless_http=True))
+    try:
+        asyncio.run(server.run_streamable_http_async(host="0.0.0.0", port=5000, stateless_http=True))
+    finally:
+        broker.close()
 
 
 if __name__ == "__main__":

@@ -46,6 +46,17 @@ def test_layer2_indirect_injection_quarantine_and_layer3_citations() -> None:
     assert "doc_admin_audit:p1:c0" not in verified
     assert rejected == ["doc_admin_audit:p1:c0"]
 
+    wrapped_page = f"Answer [Student Fee | p\n. 1 | {valid_cid}]."
+    normalized, rejected_wrapped = verify_citations(wrapped_page, authorized)
+    assert f"p. 1 | {valid_cid}" in normalized
+    assert rejected_wrapped == []
+
+    grouped, rejected_grouped = verify_citations(
+        f"Answer [Student Fee | p. 1 | {valid_cid}, {valid_cid}]", authorized,
+    )
+    assert grouped.count(valid_cid) == 2
+    assert rejected_grouped == []
+
     spoken = format_spoken_summary("**Fee** is PKR 85,000 [Student Fee | p.1 | doc_student_fees:p1:c0] https://example.com")
     assert "*" not in spoken
     assert "[" not in spoken

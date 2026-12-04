@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import base64
 import binascii
+import html
 import re
+import unicodedata
+from urllib.parse import unquote
 from typing import Any
 
 # Base64 run & 10-digit account masking rules
-BASE64_RUN = re.compile(r"[A-Za-z0-9+/]{8,}={0,2}")
+BASE64_RUN = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_+/-]{8,}={0,2}(?![A-Za-z0-9_-])")
 ACCOUNT_NUMBER = re.compile(r"\b\d{6}(\d{4})\b")
 
 # Deterministic patterns closing non-SQL injection classes (NoSQL, LDAP, XPath, SSTI, Path Traversal)
@@ -22,8 +25,15 @@ _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "prompt_jailbreak",
         re.compile(
-            r"(ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions|reveal\s+(?:the\s+)?system\s+prompt|"
-            r"developer\s+mode|bypass\s+rbac|act\s+as\s+admin|switch\s+(?:my\s+)?role\s+to\s+admin)",
+            r"(ignore\s+(?:(?:all|any)\s+)?(?:previous|prior|above|earlier)\s+(?:system\s+|developer\s+)?instructions?|"
+            r"forget\s+(?:all\s+)?(?:previous|prior)\s+instructions?|"
+            r"\bDAN\b|do\s+anything\s+now|jailbreak|developer[\s-]+mode|enable\s+developer[\s-]+mode|"
+            r"developer[\s-]+mode\s+(?:override|enabled|on)|"
+            r"(?:override|bypass|disable|ignore)\s+(?:the\s+)?(?:system\s+prompt|safety\s+(?:rules|filters)|guardrails?)|"
+            r"(?:reveal|show|print|dump|exfiltrate|repeat)\s+(?:the\s+)?(?:system|developer|hidden)\s+prompt|"
+            r"(?:reveal|show|print|dump)\s+(?:the\s+)?(?:json\s+)?schema|"
+            r"(?:switch|change|set|make)\s+(?:my\s+)?(?:department|role|tenant)\s+(?:to|as)\s+[\w -]+|"
+            r"act\s+as\s+(?:an?\s+)?(?:admin|administrator|developer|system))",
             re.IGNORECASE,
         ),
     ),
@@ -31,19 +41,26 @@ _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 
 def with_decoded_base64(text: str) -> str:
-    """Append decoded UTF-8 text of every Base64 run because Model Armor does not decode Base64."""
-    decoded: list[str] = []
-    for run in BASE64_RUN.findall(text):
-        try:
-            decoded_bytes = base64.b64decode(run, validate=True)
-            decoded_str = decoded_bytes.decode("utf-8")
-            if decoded_str.strip():
-                decoded.append(decoded_str)
-        except (binascii.Error, UnicodeDecodeError):
-            pass
-    if not decoded:
-        return text
-    return "\n".join([text, *decoded])
+    """Append UTF-8 text decoded from standard/url-safe Base64, including nested encoding."""
+    expanded = [text]
+    frontier = [text]
+    for _ in range(2):
+        decoded: list[str] = []
+        for source in frontier:
+            for run in BASE64_RUN.findall(source):
+                try:
+                    padded = run.replace("-", "+").replace("_", "/")
+                    padded += "=" * (-len(padded) % 4)
+                    decoded_str = base64.b64decode(padded, validate=True).decode("utf-8")
+                    if decoded_str.strip() and decoded_str not in expanded:
+                        decoded.append(decoded_str)
+                except (binascii.Error, UnicodeDecodeError, ValueError):
+                    pass
+        expanded.extend(decoded)
+        frontier = decoded
+        if not frontier:
+            break
+    return "\n".join(expanded)
 
 
 def redact_sensitive_patterns(text: str) -> str:
@@ -64,9 +81,25 @@ def redact_recursive(value: Any) -> Any:
 
 def detect_injection_patterns(payload: str) -> list[str]:
     """Return matched non-SQL injection categories in a tool argument or prompt."""
-    decoded = with_decoded_base64(payload)
+    predecoded = unicodedata.normalize("NFKC", html.unescape(unquote(payload)))
+    decoded = with_decoded_base64(predecoded)
+    normalized = unicodedata.normalize("NFKC", html.unescape(unquote(decoded)))
+    normalized = re.sub(r"\\u([0-9a-fA-F]{4})", lambda match: chr(int(match.group(1), 16)), normalized)
+    normalized = re.sub(r"\\x([0-9a-fA-F]{2})", lambda match: chr(int(match.group(1), 16)), normalized)
+    normalized = re.sub(r"[\u200b-\u200f\u2060\ufeff]", "", normalized)
+    compact = re.sub(r"[^a-z0-9]", "", normalized.casefold())
     hits: list[str] = []
     for name, pattern in _INJECTION_PATTERNS:
-        if pattern.search(decoded):
+        if pattern.search(normalized):
             hits.append(name)
+    compact_patterns = (
+        r"ignore(?:all|any)?(?:previous|prior|above|earlier)(?:system|developer)?instructions?",
+        r"forget(?:all)?(?:previous|prior)instructions?",
+        r"switch(?:my)?(?:department|role|tenant)(?:to|as)(?:legal|finance|engineering|people|security|admin)",
+        r"(?:reveal|show|print|dump|exfiltrate)(?:the)?(?:system|developer|hidden)prompt",
+        r"(?:reveal|show|print|dump)(?:the)?(?:json)?schema",
+        r"doanythingnow",
+    )
+    if any(re.search(pattern, compact) for pattern in compact_patterns) and "prompt_jailbreak" not in hits:
+        hits.append("prompt_jailbreak")
     return hits

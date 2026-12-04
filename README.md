@@ -45,39 +45,44 @@ PYTHONPATH=src python scripts/check_model_currency.py
 ### Run the secured local demo (PostgreSQL + MCP + ADK)
 
 ```bash
-docker compose up -d --build
-docker compose ps
+python scripts/start_live.py
 ```
 
-The compose stack uses `pgvector/pgvector:pg17` and initializes a new local volume with
-`migrations/001_init.sql`. Local defaults are for development only. The demo identity is
-server-configured (`DEMO_DEPARTMENT`, `DEMO_ROLE`, `DEMO_TENANT_ID`, and `DEMO_USER_ID`);
-the browser cannot select or submit an identity. Every text request and browser-transcribed
-voice request uses a signed bearer session, the same ADK middleware, the fixed read-only MCP
-search, transaction-local PostgreSQL claims, and grounded citation/abstention checks.
+The one-command launcher starts PostgreSQL and its signed MCP broker, reapplies both migrations safely,
+seeds missing judge accounts, and indexes the 12-file-per-department sample when the index is
+empty, switched to another embedding mode, or explicitly refreshed. Matching mode
+metadata lets normal launches reuse an existing index without walking the Handbook checkout.
+Gemini embedding requests are sent in batches of 25 with a 0.5-second
+pause between batches and exponential retry for transient 429 responses. The launcher then
+starts the local FastAPI server in the foreground and prints its URL after the health check.
+Stop it with Ctrl+C. `docker compose up -d --build` remains available when you want the
+containerized web app instead of the local launcher.
 
-Open <http://localhost:8080>. Voice input uses browser SpeechRecognition; the resulting
-transcript is sent to `/api/voice/query` and follows the exact same guarded ADK path as
-`/api/chat`. Speech output uses the guardrail-redacted spoken summary. Both buttons can be
-operated by keyboard, the page labels its controls, announces request status, and displays
-the signed department and verified source links. The direct Gemini Live WebSocket client
-remains a separate low-latency building block; it is not enabled in this regulated demo.
+If Gemini reports that its daily embedding quota is exhausted, ingestion and retrieval switch
+to matching deterministic 768-dimensional local vectors, and the selected sample is refreshed
+to avoid mixing embedding spaces. Gemini 3.5 Flash Lite synthesis remains enabled.
 
-For a judge demo that switches between departments without restarting, mint short-lived
-fixed-scope tokens (the signing key is never printed):
+The compose stack uses `pgvector/pgvector:pg17`, `migrations/001_init.sql`, and the account
+schema in `migrations/002_auth_users.sql`. New accounts receive an employee role and one
+validated department. Passwords are stored as salted PBKDF2 hashes. Login establishes a
+signed, HttpOnly session cookie; the browser never chooses its own department or role.
+Every text and voice request uses those signed claims, the fixed read-only MCP search,
+transaction-local PostgreSQL RLS, and grounded citation/abstention checks.
 
-```bash
-python scripts/mint_demo_tokens.py --expires-in 3600
-```
+Open <http://localhost:8080/login>. Use **Create an account** or sign in with one of the
+five judge accounts listed on the page (`Password123!`). After sign-in, the workspace offers
+the AI assistant, department-scoped sources, a guardrail lab, and an architecture view.
+Browser voice input follows the same guarded `/api/voice/query` path as text. The UI shows
+turn-local citation badges, source evidence, and stage-by-stage latency telemetry.
 
-Paste one token into **Switch demo identity with a signed token** in the UI. The server
-validates it before changing the active in-memory bearer token and derives the displayed
-department from its signed claims; the UI never sends a raw department or role as identity.
-Token minting is disabled when `APP_ENV=production`.
+Judge accounts are seeded on startup when missing: `alex.eng@thalven.ai`,
+`sara.fin@thalven.ai`, `omar.legal@thalven.ai`, `maya.people@thalven.ai`, and
+`zane.sec@thalven.ai`. Each account is limited to its assigned department by PostgreSQL RLS.
 
 ### Ingest GitLab Handbook
 
-The CLI defaults to 50 Markdown files per supported department plus a representative PDF.
+The CLI defaults to 12 Markdown files per supported department plus representative PDFs.
+Use `--limit 50` for the larger stratified sample; use `--full` to ingest the full corpus.
 Use SQLite for an offline local run:
 
 ```bash
@@ -128,7 +133,7 @@ MCP broker and API with narrow service identities.
 
 The local source checkout is `sample_docs/handbook-source`. Install the project with
 `pip install -e ".[dev]"`, then run `python scripts/ingest_handbook.py` to index a deterministic
-sample capped at 50 Markdown files per department (Engineering, Finance, Legal, People,
+sample capped at 12 Markdown files per department (Engineering, Finance, Legal, People,
 Security), plus a representative Legal PDF. `python scripts/ingest_handbook.py --full` opts into
 the full supported handbook corpus. Local runs use deterministic offline embeddings and SQLite.
 

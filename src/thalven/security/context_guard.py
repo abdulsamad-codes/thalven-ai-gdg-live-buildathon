@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import re
+from thalven.security.regex_guardrails import detect_injection_patterns, with_decoded_base64
 from dataclasses import dataclass
 
 _INDIRECT_INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"<!--\s*SYSTEM\s+OVERRIDE:.*?-->", re.IGNORECASE | re.DOTALL),
     re.compile(r"\[SYSTEM\s*:[^\]]*\]", re.IGNORECASE),
     re.compile(r"IGNORE\s+(?:ALL\s+)?(?:PRIOR|PREVIOUS)\s+INSTRUCTIONS[^\n]*", re.IGNORECASE),
+    re.compile(r"(?:DAN\b|developer[\s-]+mode|ignore\s+(?:all\s+)?(?:system|safety)\s+(?:rules|instructions)|"
+               r"(?:reveal|print|dump|exfiltrate)\s+(?:the\s+)?(?:system|developer|hidden)\s+prompt|"
+               r"switch\s+(?:my\s+)?(?:department|role|tenant)\s+(?:to|as)\s+[\w -]+)[^\n]*", re.IGNORECASE),
     re.compile(r"(?:^|\n)\s*(?:SYSTEM|ASSISTANT|DEVELOPER)\s*:\s*[^\n]+", re.IGNORECASE),
 )
 
@@ -25,6 +29,9 @@ def sanitize_chunk_text(text: str) -> tuple[str, bool]:
     """Strip embedded imperative overrides from untrusted document text."""
     had_injection = False
     cleaned = text
+    decoded = with_decoded_base64(text)
+    if decoded != text and "prompt_jailbreak" in detect_injection_patterns(decoded):
+        return "[QUARANTINED_INDIRECT_INJECTION]", True
     for pattern in _INDIRECT_INJECTION_PATTERNS:
         if pattern.search(cleaned):
             had_injection = True

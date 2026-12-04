@@ -7,7 +7,7 @@ from pathlib import Path
 from thalven.auth.tokens import Identity
 from thalven.db.sqlite import SQLiteRepository
 from thalven.ingestion.embeddings import OfflineHashEmbedder
-from thalven.ingestion.handbook import answer_with_citations, select_handbook_files
+from thalven.ingestion.handbook import answer_with_citations, ingest_handbook, select_handbook_files
 from thalven.schemas import ChunkRecord, DocumentRecord
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,6 +28,27 @@ def test_full_selection_includes_entire_handbook_markdown_corpus() -> None:
     expected_markdown = sum(1 for path in (SOURCE / "content/handbook").rglob("*.md") if path.is_file())
     assert sum(item.path.suffix.lower() == ".md" for item in selected) == expected_markdown
     assert any(item.department == "Unclassified" for item in selected)
+
+
+def test_limited_selection_caps_department_walk(tmp_path: Path) -> None:
+    department = tmp_path / "content" / "handbook" / "engineering"
+    department.mkdir(parents=True)
+    for index in range(100):
+        (department / f"{index:03}.md").write_text(f"# Section {index}", encoding="utf-8")
+
+    selected = select_handbook_files(tmp_path, limit=3)
+    assert len(selected) == 3
+    assert all(item.department == "Engineering" for item in selected)
+
+
+def test_sqlite_repository_persists_embedding_mode_marker(tmp_path: Path) -> None:
+    repository = SQLiteRepository(f"sqlite:///{tmp_path / 'mode.db'}")
+    try:
+        assert repository.get_embedding_mode() is None
+        repository.set_embedding_mode("offline-hash:768")
+        assert repository.get_embedding_mode() == "offline-hash:768"
+    finally:
+        repository.close()
 
 
 def test_sqlite_candidate_filter_excludes_finance_and_legal_before_ranking(tmp_path: Path) -> None:
@@ -78,6 +99,52 @@ def test_unsupported_handbook_query_abstains() -> None:
     }])
     assert response["citations"] == []
     assert "don't have enough information" in response["answer"]
+
+
+def test_handbook_ingestion_batches_embeddings_across_documents(tmp_path: Path) -> None:
+    source = tmp_path / "handbook"
+    department_dir = source / "content" / "handbook" / "engineering"
+    department_dir.mkdir(parents=True)
+    for name in ("one.md", "two.md"):
+        (department_dir / name).write_text(f"# {name}\n\nHandbook source text for {name}.", encoding="utf-8")
+
+    class CountingEmbedder:
+        dimension = 768
+
+        def __init__(self) -> None:
+            self.batches: list[list[str]] = []
+
+        def embed(self, texts: list[str]) -> list[list[float]]:
+            self.batches.append(texts)
+            return [[1.0] + [0.0] * 767 for _ in texts]
+
+    class MemoryRepository:
+        def __init__(self) -> None:
+            self.documents: list[tuple[DocumentRecord, list[ChunkRecord]]] = []
+
+        def find_document_by_hash(self, tenant_id: str, content_hash: str, department: str) -> None:
+            return None
+
+        def insert_document(self, document: DocumentRecord, chunks: list[ChunkRecord]) -> None:
+            self.documents.append((document, chunks))
+
+        def delete_handbook_documents(self, tenant_id: str) -> int:
+            removed = len(self.documents)
+            self.documents.clear()
+            return removed
+
+    embedder = CountingEmbedder()
+    repository = MemoryRepository()
+    result = ingest_handbook(repository, source, embedder)
+
+    assert result["files_selected"] == 2
+    assert len(repository.documents) == 2
+    assert len(embedder.batches) == 1
+    assert len(embedder.batches[0]) == 2
+    assert all(chunk.embedding[0] == 1.0 for _, chunks in repository.documents for chunk in chunks)
+    refreshed = ingest_handbook(repository, source, OfflineHashEmbedder(), refresh=True)
+    assert refreshed["chunks_indexed"] == 2
+    assert len(repository.documents) == 2
 
 
 def test_postgres_rls_has_forced_department_policy_and_transaction_local_claim() -> None:

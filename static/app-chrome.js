@@ -1,14 +1,14 @@
 (() => {
   const fontLink = document.createElement("link"); fontLink.rel = "stylesheet"; fontLink.href = "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap&v=20261204"; document.head.append(fontLink);
 
-  const links = [["/", "Overview"], ["/workspace", "Workspace"], ["/knowledge", "Knowledge"], ["/analytics", "Analytics"], ["/settings", "Settings"], ["/security", "Security"], ["/architecture", "Architecture"]];
+  const links = [["/", "Overview"], ["/workspace", "AI Assistant"], ["/sources", "Knowledge Sources"], ["/analytics", "Analytics"], ["/settings", "Settings"], ["/security", "Security & Guardrails"], ["/architecture", "Architecture"]];
   const path = location.pathname;
-  const active = path === "/sources" ? "/knowledge" : path;
+  const active = path;
   document.querySelectorAll(".top .nav").forEach((nav) => {
     nav.setAttribute("aria-label", "Main navigation");
     nav.replaceChildren(...links.map(([href, label]) => {
       const a = document.createElement("a"); a.href = href; a.textContent = label;
-      if (active === href || (href === "/knowledge" && path === "/sources")) a.setAttribute("aria-current", "page");
+      if (active === href) a.setAttribute("aria-current", "page");
       return a;
     }));
   });

@@ -5,3 +5,56 @@
 .password-field{position:relative;display:flex;align-items:center}.password-field input{padding-right:76px!important}.password-toggle{position:absolute;right:5px;min-height:32px;padding:6px 10px;background:transparent!important;border-color:transparent!important;color:#b1bac4!important}.password-toggle:hover{color:#fff!important;background:#21262d!important}
 
 [data-spatial-card]{position:relative;transform:perspective(900px) rotateX(var(--tilt-x,0deg)) rotateY(var(--tilt-y,0deg));transition:transform .16s ease}.vault-3d-stage{width:min(100%,280px);height:270px;min-height:270px;margin:14px auto;overflow:hidden!important;display:grid;place-items:center;contain:layout paint}.vault-shell{width:190px!important;height:190px!important;flex:none;transform-style:preserve-3d}.vault-ring,.vault-cube,.vault-core,.vault-departments{max-width:100%}.auth-spatial-intro .vault-3d-stage{width:230px;height:230px;min-height:230px}.drawer{visibility:hidden;transform:translateX(100%)}.drawer.open{visibility:visible;transform:translateX(0)}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}[data-spatial-card],.vault-shell{transform:none!important}}
+
+/* Aurora gradients and explicit stacking order for the shared workspace UI. */
+body{position:relative;isolation:isolate;background:var(--grad-canvas)!important;color:var(--text-primary)!important}
+main{position:relative;z-index:10;min-width:0}
+.top{z-index:30}
+.top .nav a[aria-current="page"]{background:linear-gradient(90deg,rgba(59,130,246,.22),rgba(99,102,241,.1));border:1px solid rgba(96,165,250,.45);box-shadow:inset 3px 0 #38bdf8;color:#fff}
+button,.btn{white-space:normal;flex-shrink:0}
+.primary,.btn-primary{background:var(--grad-brand)!important;box-shadow:0 4px 14px rgba(37,99,235,.35)}
+.primary:hover,.btn-primary:hover{background:var(--grad-brand-hover)!important;transform:translateY(-1px)}
+.btn-amber{background:rgba(245,158,11,.15);color:#fcd34d;border:1px solid rgba(251,191,36,.42)}
+.card.gradient-card,.card{border:1px solid transparent!important;background:linear-gradient(#161b22,#161b22) padding-box,var(--card-accent,var(--grad-brand)) border-box!important;box-shadow:var(--shadow-card)}
+body[data-department="Engineering"]{--card-accent:var(--grad-dept-engineering)}
+body[data-department="Finance"]{--card-accent:var(--grad-dept-finance)}
+body[data-department="Legal"]{--card-accent:var(--grad-dept-legal)}
+body[data-department="People"]{--card-accent:var(--grad-dept-people)}
+body[data-department="Security"]{--card-accent:var(--grad-dept-security)}
+body[data-department="Engineering"] .dept{background:var(--grad-dept-engineering)!important}
+body[data-department="Finance"] .dept{background:var(--grad-dept-finance)!important}
+body[data-department="Legal"] .dept{background:var(--grad-dept-legal)!important}
+body[data-department="People"] .dept{background:var(--grad-dept-people)!important}
+body[data-department="Security"] .dept{background:var(--grad-dept-security)!important}
+.drawer{z-index:50!important;background:#0d1424!important}
+.actions{position:relative;z-index:20;min-width:0}
+.muted,.sub,.note{color:#cbd5e1!important}
+input::placeholder,textarea::placeholder{color:#94a3b8!important}
+.answer,.source-list,.trace,.user-message{min-width:0;overflow-wrap:anywhere}
+.markdown-table-wrap{max-width:100%;overflow:auto;border:1px solid var(--border-subtle);border-radius:8px;margin:.75rem 0}
+.markdown-table{width:100%;min-width:420px;border-collapse:collapse;background:#0d1424;color:#f8fafc}
+.markdown-table th,.markdown-table td{padding:9px 12px;border-bottom:1px solid var(--border-subtle);text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.markdown-table th{background:#1b2538;color:#f8fafc}
+.department-field{border:0;padding:0;min-width:0}
+.department-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.department-choice{--dept-gradient:var(--grad-brand);display:flex;align-items:center;gap:9px;min-width:0;padding:10px 12px;border:1px solid transparent;border-radius:10px;background:linear-gradient(#111827,#111827) padding-box,var(--dept-gradient) border-box;color:#f8fafc;cursor:pointer;overflow-wrap:anywhere}
+.department-choice:has(input:checked){box-shadow:0 0 0 2px rgba(255,255,255,.18),0 6px 18px rgba(0,0,0,.22)}
+.department-choice input[type="radio"]{width:16px!important;height:16px;flex:0 0 16px;margin:0;padding:0!important;accent-color:#38bdf8}
+.department-choice[data-department="Engineering"]{--dept-gradient:var(--grad-dept-engineering)}
+.department-choice[data-department="Finance"]{--dept-gradient:var(--grad-dept-finance)}
+.department-choice[data-department="Legal"]{--dept-gradient:var(--grad-dept-legal)}
+.department-choice[data-department="People"]{--dept-gradient:var(--grad-dept-people)}
+.department-choice[data-department="Security"]{--dept-gradient:var(--grad-dept-security)}
+.demo button[data-department]{background:var(--dept-gradient,var(--grad-brand))!important;color:#fff!important;border-color:rgba(255,255,255,.35)!important;box-shadow:0 4px 12px rgba(0,0,0,.22)}
+.demo button[data-department="Engineering"]{--dept-gradient:var(--grad-dept-engineering)}
+.demo button[data-department="Finance"]{--dept-gradient:var(--grad-dept-finance)}
+.demo button[data-department="Legal"]{--dept-gradient:var(--grad-dept-legal)}
+.demo button[data-department="People"]{--dept-gradient:var(--grad-dept-people)}
+.demo button[data-department="Security"]{--dept-gradient:var(--grad-dept-security)}
+.rls-preview-sql{display:block;margin-top:10px;padding:9px 11px;background:#080d19;border:1px solid var(--border-subtle);border-radius:7px;color:#bfdbfe;overflow-wrap:anywhere}
+@media(max-width:420px){.department-grid{grid-template-columns:1fr}}
+.source-metrics .card strong{display:block;font:700 clamp(1.25rem,2vw,1.75rem)/1.2 var(--font-display);color:#f8fafc;overflow-wrap:anywhere}
+.architecture-flow{grid-template-columns:repeat(3,minmax(0,1fr))}
+.defense-layers{grid-template-columns:repeat(3,minmax(0,1fr))}
+.rls-sql{max-width:100%;overflow:auto;padding:14px;background:#080d19;border:1px solid var(--border-subtle);border-radius:8px;color:#bfdbfe;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:767px){.architecture-flow,.defense-layers{grid-template-columns:minmax(0,1fr)}}

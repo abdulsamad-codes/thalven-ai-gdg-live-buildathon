@@ -127,10 +127,14 @@ def test_responsive_breakpoints_and_message_content_rules_are_present() -> None:
 
 
 def test_handbook_normalizer_removes_template_artifacts_and_keeps_readable_links() -> None:
-    raw = "---\ntitle: Frontmatter\n---\n<!-- comment -->\n# Heading {#anchor}\n{{< note >}}Keep this [link](/handbook/engineering/) text.{{< /note >}}"
+    raw = ("---\ntitle: Frontmatter\n---\n<!-- comment -->\n# Heading {#anchor}\n"
+           "{{< note >}}Keep this [link](/handbook/engineering/) text.{{< /note >}}\n"
+           "| Name | Policy |\n| --- | --- |\n| Leave | Paid |")
     cleaned = clean_handbook_text(raw)
     assert "Frontmatter" not in cleaned
     assert "comment" not in cleaned
     assert "{#anchor}" not in cleaned
     assert "{{<" not in cleaned
     assert "link (https://handbook.gitlab.com/handbook/engineering/)" in cleaned
+    assert "| --- |" not in cleaned and "| Name |" not in cleaned
+    assert "Name · Policy" in cleaned and "Leave · Paid" in cleaned

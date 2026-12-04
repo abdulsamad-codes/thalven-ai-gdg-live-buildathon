@@ -195,7 +195,7 @@ class SQLiteRepository:
                     AND EXISTS (SELECT 1 FROM json_each(c.allowed_roles_json) r WHERE r.value=?)
                     AND EXISTS (SELECT 1 FROM json_each(d.allowed_roles_json) r WHERE r.value=?)
                     AND c.classification IN ({marks}) AND d.classification IN ({marks})
-                  LIMIT ?"""
+                  ORDER BY d.title,c.chunk_index,c.id LIMIT ?"""
         params: list[Any] = [identity.tenant_id, identity.tenant_id, identity.department, identity.department, identity.role, identity.role,
                              *allowed_classes, *allowed_classes, min(max(limit, 1), 1000)]
         with self._lock:

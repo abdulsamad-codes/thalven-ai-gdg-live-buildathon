@@ -28,11 +28,11 @@ from thalven.settings import Settings, get_settings
 
 _EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 _DEPARTMENT_TOPIC_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
-    "Finance": (re.compile(r"\b(finance|expense|reimbursement|credit\s+card|corporate\s+card|budget|invoice|accounts\s+payable|purchase\s+order)\b", re.I),),
-    "People": (re.compile(r"\b(people\s+department|benefits|parental\s+leave|vacation\s+policy|hiring|performance\s+review|employee\s+relations)\b", re.I),),
-    "Legal": (re.compile(r"\b(legal\s+department|legal\s+hold|lawsuit|litigation|settlement|contract\s+terms)\b", re.I),),
-    "Security": (re.compile(r"\b(security\s+department|vulnerability|penetration\s+test|security\s+incident|incident\s+response|infosec)\b", re.I),),
-    "Engineering": (re.compile(r"\b(engineering\s+department|merge\s+request|code\s+review|deployment|on-call|build\s+pipeline)\b", re.I),),
+    "Finance": (re.compile(r"\b(finance|expense\s+reimbursement|reimbursement|corporate\s+credit\s+card|credit\s+card|corporate\s+card|budget|invoice|accounts\s+payable|accounts\s+receivable|payroll|tax\s+filing|audit\s+committee|revenue\s+recognition|procurement\s+invoice|purchase\s+order)\b", re.I),),
+    "People": (re.compile(r"\b(people\s+department|benefits|benefits\s+enrollment|parental\s+leave|bereavement\s+leave|vacation\s+policy|hiring|performance\s+review|performance\s+improvement\s+plan|employee\s+relations|compensation|relocation\s+allowance)\b", re.I),),
+    "Legal": (re.compile(r"\b(legal\s+department|legal\s+hold|lawsuit|litigation|settlement|contract\s+terms|non-disclosure\s+agreement|nda|patent|trademark|subpoena|export\s+control|gdpr\s+data\s+processing\s+addendum|corporate\s+governance)\b", re.I),),
+    "Security": (re.compile(r"\b(security\s+department|vulnerability|vulnerability\s+disclosure|bug\s+bounty|penetration\s+test|security\s+incident|incident\s+response(?:\s+runbook)?|infosec|soc\s*2|zero\s+trust|cryptographic\s+key\s+rotation)\b", re.I),),
+    "Engineering": (re.compile(r"\b(engineering\s+department|merge\s+request|code\s+review|deployment|production\s+deployment|on-call|build\s+pipeline|ci\s*/\s*cd\s+pipeline|kubernetes\s+cluster|backend\s+architecture)\b", re.I),),
 }
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -326,6 +326,7 @@ def create_demo_app(
         """Retrieve under signed identity first, then synthesize only from verified current-turn evidence."""
         from thalven.security.context_guard import sanitize_chunk_text
         from thalven.security.regex_guardrails import redact_sensitive_patterns
+        from thalven.ingestion.text_cleaning import clean_handbook_text
 
         requested_departments = {
             department for department, patterns in _DEPARTMENT_TOPIC_PATTERNS.items()
@@ -443,6 +444,7 @@ def create_demo_app(
             chunk_id = str(row.get("chunk_id", row.get("id", "")))
             content = str(row.get("content", row.get("snippet", "")))
             content, _ = sanitize_chunk_text(content)
+            content = clean_handbook_text(content)
             if not chunk_id or not content:
                 continue
             metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
@@ -462,8 +464,9 @@ def create_demo_app(
         if requested_departments and identity.department not in requested_departments:
             authorized_rows = []
 
-        abstain_text = ("I don't have enough information in your authorized department's GitLab Handbook "
-                        "sources to answer that. (Access is scoped to your department via PostgreSQL Row-Level Security.)")
+        abstain_text = (f"No matching records were found in your **{identity.department}** GitLab Handbook scope. "
+                        f"Under PostgreSQL Row-Level Security, your session only searches **{identity.department}** "
+                        "documents while keeping other departments isolated.")
         if not authorized_rows:
             reason = "no_authorized_chunks_for_department" if not retrieval_error else retrieval_error
             add_security_event("abstained", "retrieval", identity, channel)
@@ -533,8 +536,25 @@ def create_demo_app(
                 logger.warning("Gemini synthesis failed; using verified extractive fallback (error_type=%s)",
                                type(exc).__name__)
         if not factual_answer:
-            factual_answer = "Based on the authorized handbook passages:\n\n" + "\n\n".join(
-                f"{row['content'][:800].strip()} [{ref}]" for ref, row in list(source_map.items())[:3]
+            passages = list(source_map.items())[:4]
+            first_ref, first_row = passages[0]
+            first_sentence = re.split(r"(?<=[.!?])\s+", first_row["content"].strip(), maxsplit=1)[0][:500]
+            topic = first_row["heading"] or first_row["title"] or "authorized handbook guidance"
+            takeaways: list[str] = []
+            for ref, row in passages:
+                cleaned = clean_handbook_text(row["content"])
+                sentences = [sentence.strip(" -*\t") for sentence in re.split(r"(?<=[.!?])\s+", cleaned) if sentence.strip(" -*\t")]
+                if ref == first_ref and sentences and sentences[0] == first_sentence:
+                    sentences = sentences[1:]
+                statement = sentences[0] if sentences else cleaned[:500].strip()
+                if statement:
+                    heading = row["heading"] or row["title"] or "Handbook guidance"
+                    takeaways.append(f"- **{heading}:** {statement[:500]} [{ref}]")
+            if not takeaways:
+                takeaways.append(f"- **{topic}:** {first_sentence} [{first_ref}]")
+            factual_answer = (
+                f"The {identity.department} Handbook says: {first_sentence} [{first_ref}]\n\n"
+                "**Key takeaways**\n\n" + "\n".join(takeaways[:4])
             )
 
         guard_out_started = time.perf_counter()
@@ -681,6 +701,8 @@ def create_demo_app(
         unlocked_documents = len(rows)
         unlocked_chunks = sum(int(row.get("chunk_count", 0)) for row in rows)
         return {"department": identity.department, "documents": rows,
+                "embedding_mode": (app.state.document_repository.get_embedding_mode()
+                                   if hasattr(app.state.document_repository, "get_embedding_mode") else None),
                 "accessible_departments": [identity.department],
                 "blocked_departments": [department for department in DEPARTMENTS if department != identity.department],
                 "access_matrix": [{

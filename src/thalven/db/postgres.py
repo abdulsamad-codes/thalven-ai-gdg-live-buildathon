@@ -149,17 +149,17 @@ class PostgresRepository:
         sql_query = f"""WITH q AS (
               SELECT %s::vector AS embedding, plainto_tsquery('english', %s) AS tsq
             ), vector_ranked AS (
-              SELECT c.id, ROW_NUMBER() OVER (ORDER BY c.embedding <=> q.embedding) AS rank
+              SELECT c.id, ROW_NUMBER() OVER (ORDER BY c.embedding <=> q.embedding,c.id) AS rank
               FROM document_chunks c JOIN documents d ON d.id=c.document_id AND d.tenant_id=c.tenant_id
               CROSS JOIN q
               WHERE {predicate} AND c.embedding IS NOT NULL
-              ORDER BY c.embedding <=> q.embedding LIMIT %s
+              ORDER BY c.embedding <=> q.embedding,c.id LIMIT %s
             ), lexical_ranked AS (
-              SELECT c.id, ROW_NUMBER() OVER (ORDER BY ts_rank_cd(c.search_tsv, q.tsq) DESC) AS rank
+              SELECT c.id, ROW_NUMBER() OVER (ORDER BY ts_rank_cd(c.search_tsv, q.tsq) DESC,c.id) AS rank
               FROM document_chunks c JOIN documents d ON d.id=c.document_id AND d.tenant_id=c.tenant_id
               CROSS JOIN q
               WHERE {predicate} AND q.tsq <> ''::tsquery AND c.search_tsv @@ q.tsq
-              ORDER BY ts_rank_cd(c.search_tsv, q.tsq) DESC LIMIT %s
+              ORDER BY ts_rank_cd(c.search_tsv, q.tsq) DESC,c.id LIMIT %s
             ), fused AS (
               SELECT id, SUM(1.0 / (%s + rank)) AS rrf_score FROM (
                 SELECT id, rank FROM vector_ranked UNION ALL SELECT id, rank FROM lexical_ranked

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import sqlite3
 from typing import Any
 
 from thalven.auth.tokens import Identity
@@ -52,9 +53,14 @@ class HybridRetriever:
         if not candidates:
             return []
         query_vec = self.embedder.embed([query])[0]
-        scored = [(_cosine(query_vec, item["embedding"]), str(item["id"]), item) for item in candidates]
-        vector_ranked = [chunk_id for _, chunk_id, _ in sorted(scored, key=lambda row: (-row[0], row[1]))]
-        lexical = self.repository.query_authorized_chunks(query, identity, limit=1000)
+        scored = [(_cosine(query_vec, item["embedding"]), position, str(item["id"]))
+                  for position, item in enumerate(candidates)]
+        vector_ranked = [chunk_id for _, _, chunk_id in sorted(scored, key=lambda row: (-row[0], row[1], row[2]))]
+        try:
+            lexical = self.repository.query_authorized_chunks(query, identity, limit=1000)
+        except sqlite3.OperationalError:
+            # FTS5 tokenization failures must not discard valid, already-authorized dense candidates.
+            lexical = []
         lexical_ranked = [str(item["id"]) for item in lexical]
         score_map = dict(reciprocal_rank_fusion(vector_ranked, lexical_ranked, k=self.rrf_k))
         candidate_map = {str(item["id"]): item for item in candidates}

@@ -23,6 +23,7 @@ if (document.getElementById("demoAccounts")) {
     const button = document.createElement("button");
     button.type = "button";
     button.dataset.spatialCard = "";
+    button.dataset.department = department;
     button.innerHTML = `${department}<small>${name}</small>`;
     button.addEventListener("click", async () => {
       try { await requestJson("/api/auth/login", { email, password: "Password123!" }); location.assign("/workspace"); }
@@ -47,16 +48,22 @@ if (form) form.addEventListener("submit", async (event) => {
   try { await requestJson(path, values); location.assign("/workspace"); }
   catch (error) { showError(error.message); }
 });
-const departmentSelect = document.getElementById("department");
+const departmentSelect = document.querySelector("select#department");
+const departmentChoices = [...document.querySelectorAll('input[name="department"]')];
 function refreshPermissionPreview() {
-  const department = departmentSelect?.value;
+  const department = departmentSelect?.value || departmentChoices.find((choice) => choice.checked)?.value;
   const preview = document.getElementById("permissionPreview");
   if (!preview || !department) return;
   preview.replaceChildren();
   const strong = document.createElement("strong"); strong.textContent = `Employee access · ${department}`;
   const unlocked = document.createElement("p"); unlocked.textContent = `Unlocked GitLab Handbook corpus: ${department}`;
   const locked = document.createElement("p"); locked.textContent = `Blocked by PostgreSQL RLS: ${departments.filter((item) => item !== department).join(", ")}`;
-  preview.append(strong, unlocked, locked);
+  const sql = document.createElement("code");
+  sql.textContent = `SET LOCAL app.current_department = '${department}';`;
+  sql.className = "rls-preview-sql";
+  preview.append(strong, unlocked, locked, sql);
 }
-departmentSelect?.addEventListener("change", refreshPermissionPreview); refreshPermissionPreview();
+departmentSelect?.addEventListener("change", refreshPermissionPreview);
+departmentChoices.forEach((choice) => choice.addEventListener("change", refreshPermissionPreview));
+refreshPermissionPreview();
 fetch("/api/auth/me", { credentials: "include" }).then((response) => { if (response.ok) location.replace("/workspace"); }).catch(() => {});

@@ -22,6 +22,7 @@ function drawProfile(user) {
 }
 function setupHeader() {
   qs("#logout")?.addEventListener("click", async () => { try { await api("/api/auth/logout", { method: "POST" }); } finally { location.assign("/login"); } });
+  qs("#copyRlsSql")?.addEventListener("click", () => void copyText(qs("#rlsSql")?.textContent || ""));
 }
 function setupWorkspace() {
   qs("#overviewAsk")?.addEventListener("submit", (event) => { event.preventDefault(); const input = qs("#overviewQuestion"); const question = input?.value?.trim(); if (!question) return; sessionStorage.setItem("thalven-pending-question", question); location.assign("/workspace"); });
@@ -78,7 +79,7 @@ async function loadQuickPrompts() {
   try {
     const data = await api("/api/quick-prompts");
     for (const item of data.prompts || []) {
-      const button = document.createElement("button"); button.className = "chip";
+      const button = document.createElement("button"); button.type = "button"; button.className = "chip";
       button.textContent = item.question;
       button.title = `${item.heading || item.title} · ${item.source_path}`;
       button.addEventListener("click", () => { qs("#question").value = item.question; ask(item.question); });
@@ -126,7 +127,7 @@ function renderAnswer(text, citations, abstained = false) {
     closeList(); out.push(`<p>${inline(line)}</p>`);
   }
   if (code) out.push(`<pre><code>${esc(codeLines.join("\n"))}</code></pre>`); closeList();
-  const notice = abstained ? '<div class="abstention-banner"><strong>Verification notice · Limited grounding</strong><br>The authorized handbook sources do not contain enough evidence to answer this question.</div>' : "";
+  const notice = abstained ? '<div class="abstention-banner"><strong>Answer not grounded</strong><br>See the retrieval diagnostics for the exact security decision.</div>' : "";
   const answer = qs("#answer"); if (answer) answer.innerHTML = `${notice}${out.join("") || "<p>I don’t have enough information in the authorized sources.</p>"}`;
 }
 async function ask(message, voice = false) {
@@ -139,16 +140,16 @@ async function ask(message, voice = false) {
     const data = await api(voice ? "/api/voice/query" : "/api/chat", { method: "POST", body: JSON.stringify(voice ? { transcript: message } : { message }), signal: controller.signal });
     lastReply = data.reply || ""; lastAnswer = data.spoken_summary || lastReply; lastSources = data.citations || []; renderAnswer(lastReply, lastSources, Boolean(data.abstained || data.blocked_by_guardrail));
     for (const id of ["#copyAnswer", "#copyCitations", "#exportAnswer", "#regenerateAnswer"]) { const button = qs(id); if (button) button.disabled = false; }
-    const followUps = qs("#followUps"); if (followUps) { followUps.replaceChildren(); ["Show the exact cited excerpts", "Summarize the key points", "What related guidance is in these sources?"].forEach((question) => { const button = document.createElement("button"); button.className = "chip followup-chip"; button.textContent = `${question} →`; button.addEventListener("click", () => ask(`${question}: ${lastQuestion}`)); followUps.append(button); }); }
+    const followUps = qs("#followUps"); if (followUps) { followUps.replaceChildren(); ["Show the exact cited excerpts", "Summarize the key points", "What related guidance is in these sources?"].forEach((question) => { const button = document.createElement("button"); button.type = "button"; button.className = "chip followup-chip"; button.textContent = `${question} →`; button.addEventListener("click", () => ask(`${question}: ${lastQuestion}`)); followUps.append(button); }); }
     const list = qs("#citations"); if (list) {
       list.replaceChildren();
       if (!lastSources.length) { const li = document.createElement("li"); li.className = "muted"; li.textContent = "No authorized citations returned."; list.append(li); }
-      lastSources.forEach((source, index) => { const li = document.createElement("li"); const button = document.createElement("button"); button.dataset.sourceIndex = String(index); button.textContent = `${source.reference} · ${source.title} · p.${source.page} · ${source.department}`; li.append(button); list.append(li); });
+      lastSources.forEach((source, index) => { const li = document.createElement("li"); const button = document.createElement("button"); button.type = "button"; button.dataset.sourceIndex = String(index); button.textContent = `${source.reference} · ${source.title} · p.${source.page} · ${source.department}`; li.append(button); list.append(li); });
     }
     qs("#speak") && (qs("#speak").disabled = !lastAnswer);
     const timings = data.timing || {}; const latency = qs("#latency");
     if (latency) {
-      const entries = [["Layer 1 Guardrail", timings.guardrail_in_ms], ["PostgreSQL RLS", timings.rls_retrieval_ms], ["Model", timings.llm_ms], ["Layer 3 Citation Check", timings.guardrail_out_ms], ["Total", timings.total_ms]];
+      const entries = [["Guardrail", timings.guardrail_in_ms], ["RLS Search", timings.rls_retrieval_ms], ["Synthesis", timings.llm_ms], ["Total", timings.total_ms], ["Verified Sources", lastSources.length]];
       latency.replaceChildren(...entries.map(([label, value]) => { const box = document.createElement("div"); const strong = document.createElement("strong"); strong.textContent = `${Number(value || 0).toFixed(1)} ms`; box.append(strong, document.createTextNode(label)); return box; }));
     }
     qs("#guardStatus") && (qs("#guardStatus").textContent = data.blocked_by_guardrail ? `Blocked by guardrail: ${data.blocked_by_guardrail.reason}` : data.citations?.length ? "All checks passed · evidence verified for this turn." : "No authorized citation was found; the assistant abstained.");
@@ -164,6 +165,11 @@ async function loadSources() {
     const data = await api("/api/sources"); const matrix = qs("#matrix");
     if (matrix) for (const department of departments) { const div = document.createElement("div"); if (department !== profile.department) div.className = "locked"; div.innerHTML = `<strong>${esc(department)}</strong><br>${department === profile.department ? "Accessible rows" : "0 rows accessible"}`; matrix.append(div); }
     const docs = data.documents || []; qs("#sourceCount").textContent = `${docs.length} documents visible to ${data.department}.`;
+    const chunkCount = docs.reduce((total, doc) => total + Number(doc.chunk_count || 0), 0);
+    qs("#sourceDocumentsMetric") && (qs("#sourceDocumentsMetric").textContent = String(docs.length));
+    qs("#sourceChunksMetric") && (qs("#sourceChunksMetric").textContent = String(chunkCount));
+    qs("#sourceBlockedMetric") && (qs("#sourceBlockedMetric").textContent = String(data.blocked_departments?.length ?? 4));
+    qs("#sourceEmbeddingMetric") && (qs("#sourceEmbeddingMetric").textContent = data.embedding_mode || "not recorded");
     const root = qs("#documentList"); const input = qs("#searchSources");
     const render = () => { const term = (input?.value || "").toLowerCase(); root.replaceChildren();
       const shown = docs.filter((doc) => `${doc.title} ${doc.metadata?.source_path || ""}`.toLowerCase().includes(term));
@@ -183,6 +189,10 @@ async function loadEvents() {
 async function loadAnalytics() {
   const status = qs("#analyticsStatus"); const root = qs("#analyticsEvents"); if (!root) return;
   try {
+    const health = await fetch("/health", { credentials: "include" });
+    const healthPayload = await health.json().catch(() => ({}));
+    const healthBadge = qs("#analyticsHealth");
+    if (healthBadge) healthBadge.textContent = health.ok ? `Service ${healthPayload.status || "healthy"} · ${healthPayload.environment || "unknown environment"}` : `Service health check failed · HTTP ${health.status}`;
     const data = await api("/api/security/events"); const summary = data.summary || {};
     qs("#groundedMetric").textContent = String(summary.grounded ?? 0);
     qs("#abstainMetric").textContent = String(summary.abstained ?? 0);

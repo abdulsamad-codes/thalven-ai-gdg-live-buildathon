@@ -1,5 +1,5 @@
 const departments = ["Engineering", "Finance", "Legal", "People", "Security"];
-let profile = null; let lastAnswer = ""; let lastSources = []; let crossDepartmentPrompt = null;
+let profile = null; let lastAnswer = ""; let lastReply = ""; let lastQuestion = ""; let lastSources = []; let crossDepartmentPrompt = null; let inFlightController = null;
 const qs = (selector) => document.querySelector(selector);
 
 function esc(value) { return String(value ?? "").replace(/[&<>"']/g, (char) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char])); }
@@ -21,11 +21,13 @@ function drawProfile(user) {
   const quickDept = qs("#quickDept"); if (quickDept) quickDept.textContent = user.department;
 }
 function setupHeader() {
-  qs("#logout")?.addEventListener("click", async () => { await api("/api/auth/logout", { method: "POST" }); location.assign("/login"); });
+  qs("#logout")?.addEventListener("click", async () => { try { await api("/api/auth/logout", { method: "POST" }); } finally { location.assign("/login"); } });
 }
 function setupWorkspace() {
+  qs("#overviewAsk")?.addEventListener("submit", (event) => { event.preventDefault(); const input = qs("#overviewQuestion"); const question = input?.value?.trim(); if (!question) return; sessionStorage.setItem("thalven-pending-question", question); location.assign("/workspace"); });
   void loadQuickPrompts();
   qs("#send")?.addEventListener("click", () => ask(qs("#question").value));
+  qs("#stopGeneration")?.addEventListener("click", () => inFlightController?.abort());
   qs("#question")?.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); ask(event.currentTarget.value); } });
   qs("#isolation")?.addEventListener("click", () => {
     if (crossDepartmentPrompt) ask(crossDepartmentPrompt);
@@ -33,15 +35,9 @@ function setupWorkspace() {
   qs("#citations")?.addEventListener("click", (event) => {
     const button = event.target.closest("[data-source-index]"); if (!button) return;
     const source = lastSources[Number(button.dataset.sourceIndex)]; if (!source) return;
-    qs("#drawerTitle").textContent = `${source.reference || "Source"} · ${source.title}`;
-    qs("#drawerMeta").textContent = `Page ${source.page} · ${source.department}`;
-    qs("#drawerPath").textContent = source.source_path || "—";
-    qs("#drawerHeading").textContent = source.heading || "—";
-    qs("#drawerDept").textContent = source.department || "—";
-    qs("#drawerSnippet").textContent = source.snippet || "No snippet available.";
-    const url = qs("#drawerUrl"); url.href = source.source_url || "#";
-    qs("#sourceDrawer").classList.add("open");
+    openEvidence(source);
   });
+  qs("#answer")?.addEventListener("click", (event) => { const button = event.target.closest("[data-source-index]"); if (button) { const source = lastSources[Number(button.dataset.sourceIndex)]; if (source) openEvidence(source); } });
   qs("#closeDrawer")?.addEventListener("click", () => qs("#sourceDrawer").classList.remove("open"));
   qs("#speak")?.addEventListener("click", () => { if (lastAnswer && window.speechSynthesis) { window.speechSynthesis.cancel(); window.speechSynthesis.speak(new SpeechSynthesisUtterance(lastAnswer)); } });
   qs("#stopSpeak")?.addEventListener("click", () => window.speechSynthesis?.cancel());
@@ -52,15 +48,29 @@ function setupWorkspace() {
     recognition.onerror = () => { qs("#status").textContent = "Voice input could not complete. You can type your question instead."; };
     qs("#mic").addEventListener("click", () => recognition.start());
   } else if (qs("#mic")) qs("#mic").disabled = true;
-  qs("#citations")?.addEventListener("click", (event) => {
-    const link = event.target.closest("a[data-source-index]"); if (!link) return;
-    event.preventDefault(); const source = lastSources[Number(link.dataset.sourceIndex)]; if (!source) return;
-    qs("#drawerTitle").textContent = `${source.reference} · ${source.title}`;
-    qs("#drawerMeta").textContent = `Page ${source.page} · ${source.department}`;
-    qs("#drawerPath").textContent = source.source_path || "—"; qs("#drawerHeading").textContent = source.heading || "—";
-    qs("#drawerDept").textContent = source.department || "—"; qs("#drawerSnippet").textContent = source.snippet || "No snippet available.";
-    qs("#drawerUrl").href = source.source_url || "#"; qs("#sourceDrawer").classList.add("open");
-  });
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape") qs("#sourceDrawer")?.classList.remove("open"); });
+  qs("#copyAnswer")?.addEventListener("click", () => void copyText(lastReply));
+  qs("#copyCitations")?.addEventListener("click", () => void copyText(`${lastReply}\n\nSources:\n${lastSources.map((source) => `[${source.reference}] ${source.title} — ${source.source_path || source.source_url || ""}`).join("\n")}`));
+  qs("#exportAnswer")?.addEventListener("click", exportAnswer);
+  qs("#regenerateAnswer")?.addEventListener("click", () => { if (lastQuestion) ask(lastQuestion); });
+}
+function openEvidence(source) {
+  qs("#drawerTitle").textContent = `${source.reference || "Source"} · ${source.title || "Handbook source"}`;
+  qs("#drawerMeta").textContent = `Page ${source.page ?? "—"} · ${source.department || "—"}`;
+  qs("#drawerPath").textContent = source.source_path || "—"; qs("#drawerHeading").textContent = source.heading || "—";
+  qs("#drawerDept").textContent = source.department || "—"; qs("#drawerSnippet").textContent = source.snippet || "No snippet available.";
+  const url = qs("#drawerUrl"); url.href = source.source_url || "#"; qs("#sourceDrawer")?.classList.add("open");
+}
+async function copyText(value) {
+  if (!value) return;
+  try { await navigator.clipboard.writeText(value); const status = qs("#status"); if (status) status.textContent = "Copied to clipboard."; }
+  catch (_) { const status = qs("#status"); if (status) status.textContent = "Clipboard access is unavailable in this browser."; }
+}
+function exportAnswer() {
+  if (!lastReply) return;
+  const sources = lastSources.map((source) => `- [${source.reference}] ${source.title} — ${source.source_path || source.source_url || ""}`).join("\n");
+  const blob = new Blob([`${lastReply}\n\n## Verified sources\n${sources}\n`], { type: "text/markdown;charset=utf-8" });
+  const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = "thalven-answer.md"; link.click(); URL.revokeObjectURL(link.href);
 }
 async function loadQuickPrompts() {
   const root = qs("#quickPrompts"); if (!root) return;
@@ -87,18 +97,49 @@ async function loadQuickPrompts() {
     empty.textContent = error.message; root.append(empty);
   }
 }
-function renderAnswer(text, citations) {
-  const sourceIndex = new Map(citations.map((item, index) => [item.reference, index]));
-  let html = esc(text).replace(/\[(S\d+)\]/g, (match, ref) => sourceIndex.has(ref) ? `<button class="citation" data-source-index="${sourceIndex.get(ref)}">${ref}</button>` : esc(match));
-  html = html.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/\n/g, "<br>");
-  qs("#answer").innerHTML = html || "I don’t have enough information in the authorized sources.";
+function renderAnswer(text, citations, abstained = false) {
+  const sourceIndex = new Map(); citations.forEach((item, index) => { const reference = String(item.reference || ""); sourceIndex.set(reference, index); if (/^S\d+$/i.test(reference)) sourceIndex.set(reference.slice(1), index); });
+  const inline = (raw) => esc(raw)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*(.+?)\*/g, "<em>$1</em>")
+    .replace(/\[(S?\d+)\]/gi, (match, ref) => sourceIndex.has(ref) ? `<button type="button" class="citation" aria-label="Open evidence ${ref}" data-source-index="${sourceIndex.get(ref)}">[${ref}]</button>` : esc(match));
+  const lines = String(text || "").split(/\r?\n/); const out = []; let list = null; let code = false; let codeLines = [];
+  const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (/^\s*```/.test(line)) { closeList(); if (code) { out.push(`<pre><code>${esc(codeLines.join("\n"))}</code></pre>`); codeLines = []; code = false; } else code = true; continue; }
+    if (code) { codeLines.push(line); continue; }
+    if (!line.trim()) { closeList(); continue; }
+    if (line.includes("|") && index + 1 < lines.length && /^\s*\|?[\s:|-]+\|\s|^\s*\|?[\s:|-]+\|?$/.test(lines[index + 1])) {
+      closeList(); const cells = (value) => value.trim().replace(/^\||\|$/g, "").split("|").map((cell) => cell.trim());
+      const headers = cells(line); index += 1; const rows = [];
+      while (index + 1 < lines.length && lines[index + 1].includes("|")) { index += 1; rows.push(cells(lines[index])); }
+      out.push(`<div class="markdown-table-wrap"><table class="markdown-table"><thead><tr>${headers.map((cell) => `<th>${inline(cell)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${headers.map((_, col) => `<td>${inline(row[col] || "")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`); continue;
+    }
+    const heading = line.match(/^(#{1,4})\s+(.+)$/);
+    if (heading) { closeList(); const level = heading[1].length; out.push(`<h${level}>${inline(heading[2])}</h${level}>`); continue; }
+    const quote = line.match(/^\s*&gt;\s?(.*)$/) || line.match(/^\s*>\s?(.*)$/);
+    if (quote) { closeList(); out.push(`<blockquote>${inline(quote[1])}</blockquote>`); continue; }
+    const item = line.match(/^\s*([-*+] |\d+\. )(.*)$/);
+    if (item) { const wanted = /^\d/.test(item[1]) ? "ol" : "ul"; if (list !== wanted) { closeList(); list = wanted; out.push(`<${list}>`); } out.push(`<li>${inline(item[2])}</li>`); continue; }
+    closeList(); out.push(`<p>${inline(line)}</p>`);
+  }
+  if (code) out.push(`<pre><code>${esc(codeLines.join("\n"))}</code></pre>`); closeList();
+  const notice = abstained ? '<div class="abstention-banner"><strong>Verification notice · Limited grounding</strong><br>The authorized handbook sources do not contain enough evidence to answer this question.</div>' : "";
+  const answer = qs("#answer"); if (answer) answer.innerHTML = `${notice}${out.join("") || "<p>I don’t have enough information in the authorized sources.</p>"}`;
 }
 async function ask(message, voice = false) {
   const status = qs("#status"); const send = qs("#send"); if (!message?.trim()) return;
-  if (send) send.disabled = true; if (status) status.textContent = "Checking authorized handbook sources…";
+  lastQuestion = message.trim();
+  const questionEcho = qs("#questionEcho"); if (questionEcho) { questionEcho.textContent = lastQuestion; questionEcho.hidden = false; }
+  inFlightController?.abort(); const controller = new AbortController(); inFlightController = controller;
+  if (send) send.disabled = true; if (qs("#stopGeneration")) qs("#stopGeneration").disabled = false; if (status) status.textContent = "Checking authorized handbook sources…";
   try {
-    const data = await api(voice ? "/api/voice/query" : "/api/chat", { method: "POST", body: JSON.stringify(voice ? { transcript: message } : { message }) });
-    lastAnswer = data.spoken_summary || data.reply; lastSources = data.citations || []; renderAnswer(data.reply, lastSources);
+    const data = await api(voice ? "/api/voice/query" : "/api/chat", { method: "POST", body: JSON.stringify(voice ? { transcript: message } : { message }), signal: controller.signal });
+    lastReply = data.reply || ""; lastAnswer = data.spoken_summary || lastReply; lastSources = data.citations || []; renderAnswer(lastReply, lastSources, Boolean(data.abstained || data.blocked_by_guardrail));
+    for (const id of ["#copyAnswer", "#copyCitations", "#exportAnswer", "#regenerateAnswer"]) { const button = qs(id); if (button) button.disabled = false; }
+    const followUps = qs("#followUps"); if (followUps) { followUps.replaceChildren(); ["Show the exact cited excerpts", "Summarize the key points", "What related guidance is in these sources?"].forEach((question) => { const button = document.createElement("button"); button.className = "chip followup-chip"; button.textContent = `${question} →`; button.addEventListener("click", () => ask(`${question}: ${lastQuestion}`)); followUps.append(button); }); }
     const list = qs("#citations"); if (list) {
       list.replaceChildren();
       if (!lastSources.length) { const li = document.createElement("li"); li.className = "muted"; li.textContent = "No authorized citations returned."; list.append(li); }
@@ -115,8 +156,8 @@ async function ask(message, voice = false) {
     qs("#embeddingMode") && (qs("#embeddingMode").textContent = data.embedding_mode || "unknown");
     qs("#abstainReason") && (qs("#abstainReason").textContent = data.abstain_reason || "—");
     if (status) status.textContent = data.blocked_by_guardrail ? "Layer 1 blocked the request before retrieval." : data.citations?.length ? "Answer verified against this turn’s authorized sources." : "No cited evidence was found; the assistant abstained.";
-  } catch (error) { if (status) status.textContent = error.message; }
-  finally { if (send) send.disabled = false; }
+  } catch (error) { if (status) status.textContent = error.name === "AbortError" ? "Generation stopped." : error.message; if (error.name !== "AbortError") renderAnswer(`The request could not be completed. ${error.message}`, [], true); }
+  finally { if (inFlightController === controller) { if (send) send.disabled = false; if (qs("#stopGeneration")) qs("#stopGeneration").disabled = true; inFlightController = null; } }
 }
 async function loadSources() {
   try {
@@ -139,9 +180,27 @@ async function loadEvents() {
     for (const event of [...data.events].reverse()) { const div = document.createElement("div"); div.className = "event"; div.innerHTML = `<strong>${esc(event.event.replaceAll("_", " "))}</strong><div class="muted">${esc(event.layer)} · ${new Date(event.occurred_at * 1000).toLocaleString()}</div>`; root.append(div); }
   } catch (error) { qs("#events").textContent = error.message; }
 }
+async function loadAnalytics() {
+  const status = qs("#analyticsStatus"); const root = qs("#analyticsEvents"); if (!root) return;
+  try {
+    const data = await api("/api/security/events"); const summary = data.summary || {};
+    qs("#groundedMetric").textContent = String(summary.grounded ?? 0);
+    qs("#abstainMetric").textContent = String(summary.abstained ?? 0);
+    qs("#blockedMetric").textContent = String(summary.blocked ?? 0);
+    root.replaceChildren();
+    if (!data.events?.length) { status.textContent = "No events are recorded for your department yet. Start with a question in the workspace."; return; }
+    status.textContent = `${data.events.length} authorized events`; const table = document.createElement("table"); table.className = "data-table";
+    table.innerHTML = "<thead><tr><th>Event</th><th>Layer</th><th>Time</th></tr></thead>";
+    const body = document.createElement("tbody"); [...data.events].reverse().forEach((event) => { const row = document.createElement("tr"); [String(event.event || "event").replaceAll("_", " "), event.layer || "—", new Date(event.occurred_at * 1000).toLocaleString()].forEach((value) => { const cell = document.createElement("td"); cell.textContent = value; row.append(cell); }); body.append(row); }); table.append(body); root.append(table);
+  } catch (error) { status.textContent = `Events could not be loaded: ${error.message}`; }
+}
 async function init() {
   try { const user = await api("/api/auth/me"); drawProfile(user); setupHeader(); setupWorkspace();
+    const profileLine = qs("#settingsProfile"); if (profileLine) profileLine.textContent = `${user.full_name} · ${user.email} · ${user.department} · ${user.role}`;
     if (document.body.dataset.page === "sources") loadSources();
+    if (document.body.dataset.page === "analytics") loadAnalytics();
+    if (document.body.dataset.page === "overview") { const pending = sessionStorage.getItem("thalven-pending-question"); if (pending) { sessionStorage.removeItem("thalven-pending-question"); location.assign("/workspace"); } }
+    if (document.body.dataset.page === "workspace") { const pending = sessionStorage.getItem("thalven-pending-question"); if (pending) { sessionStorage.removeItem("thalven-pending-question"); const input = qs("#question"); if (input) { input.value = pending; ask(pending); } } }
     if (document.body.dataset.page === "security") { loadEvents(); document.querySelectorAll(".attack").forEach((button) => button.addEventListener("click", async () => {
       qs("#securityRun").textContent = "Running the selected preset…";
       try { const data = await api("/api/security/redteam", { method: "POST", body: JSON.stringify({ message: button.dataset.prompt }) });

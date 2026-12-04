@@ -22,6 +22,7 @@ if (document.getElementById("demoAccounts")) {
   for (const [department, name, email] of accounts) {
     const button = document.createElement("button");
     button.type = "button";
+    button.dataset.spatialCard = "";
     button.innerHTML = `${department}<small>${name}</small>`;
     button.addEventListener("click", async () => {
       try { await requestJson("/api/auth/login", { email, password: "Password123!" }); location.assign("/workspace"); }
@@ -30,6 +31,15 @@ if (document.getElementById("demoAccounts")) {
     root.append(button);
   }
 }
+const passwordInput = document.getElementById("password");
+document.getElementById("togglePassword")?.addEventListener("click", (event) => {
+  if (!passwordInput) return;
+  const reveal = passwordInput.type === "password";
+  passwordInput.type = reveal ? "text" : "password";
+  event.currentTarget.setAttribute("aria-pressed", String(reveal));
+  event.currentTarget.setAttribute("aria-label", reveal ? "Hide password" : "Show password");
+  event.currentTarget.textContent = reveal ? "Hide" : "Show";
+});
 if (form) form.addEventListener("submit", async (event) => {
   event.preventDefault(); errorBox.style.display = "none";
   const values = Object.fromEntries(new FormData(form).entries());

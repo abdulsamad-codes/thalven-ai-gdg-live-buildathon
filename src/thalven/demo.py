@@ -182,7 +182,9 @@ def create_demo_app(
 
     @app.get("/")
     async def index(thalven_session: str | None = Cookie(default=None)) -> Response:
-        return RedirectResponse("/workspace" if require_page(thalven_session) is None else "/login", status_code=303)
+        if require_page(thalven_session) is not None:
+            return RedirectResponse("/login", status_code=303)
+        return HTMLResponse((STATIC / "overview.html").read_text(encoding="utf-8"))
 
     @app.get("/login", response_class=HTMLResponse)
     async def login_page() -> str:
@@ -213,6 +215,18 @@ def create_demo_app(
     @app.get("/architecture")
     async def architecture_page(thalven_session: str | None = Cookie(default=None)) -> Response:
         return protected_html("architecture.html", thalven_session)
+
+    @app.get("/knowledge")
+    async def knowledge_page(thalven_session: str | None = Cookie(default=None)) -> Response:
+        return protected_html("sources.html", thalven_session)
+
+    @app.get("/analytics")
+    async def analytics_page(thalven_session: str | None = Cookie(default=None)) -> Response:
+        return protected_html("analytics.html", thalven_session)
+
+    @app.get("/settings")
+    async def settings_page(thalven_session: str | None = Cookie(default=None)) -> Response:
+        return protected_html("settings.html", thalven_session)
 
     def issue_session(user: dict[str, Any], response: Response) -> dict[str, Any]:
         token = create_access_token(

@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 
 from thalven.ingestion.parsers import ParsedPage
+from thalven.ingestion.text_cleaning import clean_handbook_text
 
 
 @dataclass(frozen=True)
@@ -24,7 +25,7 @@ def chunk_pages(pages: list[ParsedPage], *, max_chars: int = 2400, overlap_chars
     for page in pages:
         sections: list[tuple[str, list[str]]] = []
         heading = ""
-        for line in page.text.splitlines():
+        for line in clean_handbook_text(page.text).splitlines():
             stripped = line.strip()
             if not stripped:
                 continue

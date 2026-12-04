@@ -123,6 +123,32 @@ def _daily_embedding_quota_reached(api_key: str) -> bool:
         embedder.close()
 
 
+def _app_is_current() -> bool:
+    """Require routes added after the first demo release, not just a generic health check."""
+    for path in ("/health", "/analytics", "/sources"):
+        try:
+            with urlopen(f"http://127.0.0.1:8080{path}", timeout=2) as response:
+                if response.status != 200:
+                    return False
+        except Exception:
+            return False
+    return True
+
+
+def _ensure_app_container(env: dict[str, str]) -> None:
+    if not _app_is_current():
+        print("Refreshing the app container to load the current routes and UI…", flush=True)
+        _run(["docker", "compose", "up", "-d", "--build", "--force-recreate", "thalven-app"], env=env)
+
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if _app_is_current():
+            print(f"READY: Open {DEMO_URL} in Chrome", flush=True)
+            return
+        time.sleep(1)
+    raise RuntimeError("FastAPI did not serve /health, /analytics, and /sources within 60 seconds.")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Start the local Thalven demo and prepare its handbook index.")
     parser.add_argument("--refresh", action="store_true", help="Rebuild the stratified handbook index.")
@@ -178,42 +204,8 @@ def main() -> int:
         else:
             print(f"Reusing cached {active_mode} handbook index ({chunk_count} chunks).", flush=True)
 
-        server_env = process_env.copy()
-        server_env.setdefault("APP_ENV", "demo")
-        # `docker compose up --build` may already have started the app on this port.
-        # Reuse a healthy service instead of launching a second Uvicorn that will fail
-        # to bind and can otherwise make a stale health response look like our READY.
-        try:
-            with urlopen("http://127.0.0.1:8080/health", timeout=2) as response:
-                if response.status == 200:
-                    print(f"READY: Open {DEMO_URL} in Chrome (existing server)", flush=True)
-                    return 0
-        except Exception:
-            pass
-        server = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "thalven.demo:app", "--host", "0.0.0.0", "--port", "8080"],
-            cwd=ROOT, env=server_env,
-        )
-        deadline = time.monotonic() + 60
-        while time.monotonic() < deadline:
-            if server.poll() is not None:
-                raise RuntimeError(f"FastAPI server exited during startup with code {server.returncode}.")
-            try:
-                with urlopen("http://127.0.0.1:8080/health", timeout=2) as response:
-                    if response.status == 200:
-                        print(f"READY: Open {DEMO_URL} in Chrome", flush=True)
-                        try:
-                            return server.wait()
-                        except KeyboardInterrupt:
-                            server.terminate()
-                            server.wait(timeout=10)
-                            print("Thalven server stopped.", flush=True)
-                            return 0
-            except Exception:
-                time.sleep(1)
-        server.terminate()
-        server.wait(timeout=10)
-        raise RuntimeError("FastAPI did not become healthy within 60 seconds.")
+        _ensure_app_container(process_env)
+        return 0
     except KeyboardInterrupt:
         print("Thalven server stopped.", flush=True)
         return 0
